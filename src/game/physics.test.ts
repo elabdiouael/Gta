@@ -10,9 +10,15 @@ import {
 } from './worldData';
 import {
   addWantedHeat,
+  computeCarjackOutcome,
   computeHumanoidPose,
+  computePolicePursuitSteering,
   resolveCircleAABB,
+  resolveShotHitbox,
+  resolveVehicleOBBCollision,
+  shouldPoliceExitVehicle,
   stepVehicleKinematics,
+  stepVehicleRigidDrive,
   stepWantedSystem,
 } from './physics';
 
@@ -170,3 +176,216 @@ test('articulated humanoid pose produces realistic finite joint angles across lo
   assert.ok(sprintA.leftHipX * sprintA.rightHipX < 0, 'Left and right hips counter-swing');
   assert.ok(sprintA.leftShoulderX * sprintA.leftHipX < 0, 'Arms counter-swing opposite legs');
 });
+
+test('OBB car-to-car collision separates bumpers cleanly, transfers momentum, and induces off-center spin torque', () => {
+  // Car A rams rear-right quarter of Car B (off-center PIT impact)
+  const carA = {
+    x: 0.7,
+    z: -4.2,
+    vx: 0,
+    vz: 24,
+    heading: 0,
+    angularVel: 0,
+    halfW: 1.08,
+    halfL: 2.42,
+    mass: 1650,
+  };
+  const carB = {
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 4,
+    heading: 0,
+    angularVel: 0,
+    halfW: 1.08,
+    halfL: 2.42,
+    mass: 2050,
+  };
+
+  const res = resolveVehicleOBBCollision(carA, carB);
+  assert.equal(res.hit, true, 'Overlapping car bumpers must collide');
+  assert.ok(res.impactSpeed > 15, 'Relative closing impact speed should be captured');
+  assert.ok(carB.vz > 8, 'Struck car B must gain forward momentum from impact');
+  assert.ok(carA.vz < 20, 'Striking car A must lose forward velocity on crash');
+  assert.ok(Math.abs(carB.angularVel) > 0.05, 'Off-center quarter-panel hit must induce realistic spin torque');
+  assert.ok(res.damageA > 0 && res.damageB > 0, 'Hard collision should compute structural damage');
+
+  // Immediately re-checking collision after separation should report zero overlap!
+  const after = resolveVehicleOBBCollision(carA, carB);
+  assert.equal(after.hit, false, 'Separated OBBs must never remain clipping inside each other');
+});
+
+test('rigid-body vehicle drive preserves crash sideways skid and damps lateral slip via tire grip', () => {
+  const skid = stepVehicleRigidDrive({
+    vx: 10, // Hit sideways!
+    vz: 18,
+    heading: 0,
+    angularVel: 1.5,
+    steerAngle: 0,
+    throttle: 0.5,
+    steerInput: 0,
+    handbrake: false,
+    nitro: false,
+    maxSpeed: 64,
+    accel: 28,
+    handling: 2.9,
+    dt: 0.05,
+  });
+  assert.ok(skid.vx > 5 && skid.vx < 10, 'Tire lateral grip should partially damp sideways skid without teleporting');
+  assert.ok(Math.abs(skid.angularVel) < 1.5, 'Tire friction should gradually damp crash spin rate');
+  assert.equal(skid.isDrifting, true, 'Heavy lateral velocity registers as drifting/skidding');
+});
+
+test('tactical police pursuit brakes cleanly instead of slamming into rear bumper when close', () => {
+  const closeRear = computePolicePursuitSteering({
+    px: 0,
+    pz: -6.2,
+    pHeading: 0,
+    targetX: 0,
+    targetZ: 0,
+    targetVx: 0,
+    targetVz: 10,
+    targetHeading: 0,
+    role: 'pursuer',
+    wantedStars: 3,
+    maxSpeed: 58,
+    inVehicle: true,
+  });
+  assert.equal(closeRear.braking, true, 'Police directly behind bumper within 8.5m must actively brake');
+  assert.ok(closeRear.targetSpeed < 10, 'Braking police cruiser must slow below target speed to avoid rear-ending');
+
+  const farChase = computePolicePursuitSteering({
+    px: 0,
+    pz: -45,
+    pHeading: 0,
+    targetX: 0,
+    targetZ: 0,
+    targetVx: 0,
+    targetVz: 18,
+    targetHeading: 0,
+    role: 'flanker',
+    wantedStars: 3,
+    maxSpeed: 58,
+    inVehicle: true,
+  });
+  assert.equal(farChase.braking, false, 'Distant flanker cruiser should accelerate to intercept');
+  assert.ok(farChase.targetSpeed > 25, 'Distant flanker should pursue at high speed');
+});
+
+test('close-range shot locks to belly (20 dmg) by default and climbs to headshot (100 dmg) when dragging mouse up', () => {
+  const targets = [{ id: 'ped_0', x: 0, y: 0, z: 12, ko: false }];
+
+  // Neutral close-range shot -> snaps cleanly to torso/belly ("flkerch") for 20 damage
+  const bodyHit = resolveShotHitbox(
+    {
+      rayOriginX: 0,
+      rayOriginY: 1.4,
+      rayOriginZ: 0,
+      rayDirX: 0.04,
+      rayDirY: -0.02,
+      rayDirZ: 1,
+      playerX: 0,
+      playerZ: 0,
+      dragUpVelocity: 0,
+    },
+    targets
+  );
+  assert.equal(bodyHit.hit, true);
+  assert.equal(bodyHit.hitZone, 'body');
+  assert.equal(bodyHit.damage, 20);
+  assert.ok(bodyHit.hitY < 1.3, 'Body lock should target belly/torso height');
+
+  // Same shot while dragging mouse upward -> climbs smoothly to HEAD for 100 damage (instant KO!)
+  const dragHead = resolveShotHitbox(
+    {
+      rayOriginX: 0,
+      rayOriginY: 1.4,
+      rayOriginZ: 0,
+      rayDirX: 0.04,
+      rayDirY: -0.02,
+      rayDirZ: 1,
+      playerX: 0,
+      playerZ: 0,
+      dragUpVelocity: 0.65,
+    },
+    targets
+  );
+  assert.equal(dragHead.hit, true);
+  assert.equal(dragHead.hitZone, 'head');
+  assert.equal(dragHead.damage, 100);
+  assert.ok(dragHead.hitY >= 1.6, 'Drag headshot should snap impact to head height');
+
+  // Direct manual head aim without drag velocity also scores 100 damage headshot
+  const manualHead = resolveShotHitbox(
+    {
+      rayOriginX: 0,
+      rayOriginY: 1.66,
+      rayOriginZ: 0,
+      rayDirX: 0,
+      rayDirY: 0,
+      rayDirZ: 1,
+      playerX: 0,
+      playerZ: 0,
+      dragUpVelocity: 0,
+    },
+    targets
+  );
+  assert.equal(manualHead.hit, true);
+  assert.equal(manualHead.hitZone, 'head');
+  assert.equal(manualHead.damage, 100);
+});
+
+test('police exit patrol cars when closing in on foot or disabled, and carjacking ejects occupied drivers', () => {
+  assert.equal(
+    shouldPoliceExitVehicle({
+      wantedStars: 1,
+      occupantsInCar: 2,
+      distToTarget: 14,
+      cruiserSpeed: 4,
+      targetSpeed: 2,
+      targetInVehicle: false,
+      cruiserHealth: 100,
+      cruiserStunTimer: 0,
+    }),
+    true,
+    'Officers must step out of patrol cruiser when near an on-foot wanted suspect'
+  );
+
+  assert.equal(
+    shouldPoliceExitVehicle({
+      wantedStars: 2,
+      occupantsInCar: 2,
+      distToTarget: 45,
+      cruiserSpeed: 22,
+      targetSpeed: 20,
+      targetInVehicle: true,
+      cruiserHealth: 100,
+      cruiserStunTimer: 0,
+    }),
+    false,
+    'Officers should remain inside cruiser during high-speed highway pursuit'
+  );
+
+  const civJack = computeCarjackOutcome({
+    vehicleX: 10,
+    vehicleZ: 20,
+    vehicleHeading: 0,
+    hasDriver: true,
+    isPolice: false,
+  });
+  assert.equal(civJack.ejectedDriver, true);
+  assert.equal(civJack.ejectedIsPolice, false);
+  assert.ok(civJack.ejectX > 11.5, 'Driver must be pulled out beside the driver-side door');
+  assert.equal(civJack.wantedHeatDelta, 40);
+
+  const copJack = computeCarjackOutcome({
+    vehicleX: 0,
+    vehicleZ: 0,
+    vehicleHeading: 0,
+    hasDriver: true,
+    isPolice: true,
+  });
+  assert.equal(copJack.ejectedIsPolice, true);
+  assert.equal(copJack.wantedHeatDelta, 95);
+});
+

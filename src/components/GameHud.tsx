@@ -1,4 +1,4 @@
-import { Pause, Sliders, Sun, Volume2, VolumeX } from 'lucide-react';
+import { Crosshair, Pause, Sliders, Sun, Volume2, VolumeX } from 'lucide-react';
 import { GraphicsSettings, HudSnapshot, WeaponId } from '../game/types';
 import { MinimapRadar } from './MinimapRadar';
 import { GraphicsDrawer } from './GraphicsDrawer';
@@ -14,6 +14,8 @@ interface GameHudProps {
   onSelectWeapon: (weapon: WeaponId) => void;
   onCycleCamera: () => void;
   onCycleRadio: () => void;
+  onToggleMouseAim: () => void;
+  onSetSensitivity: (value: number) => void;
 }
 
 const WEAPON_OPTIONS: { id: WeaponId; key: string; label: string }[] = [
@@ -33,6 +35,8 @@ export function GameHud({
   onSelectWeapon,
   onCycleCamera,
   onCycleRadio,
+  onToggleMouseAim,
+  onSetSensitivity,
 }: GameHudProps) {
   const lowHp = hud.health > 0 && hud.health < 30;
 
@@ -77,8 +81,25 @@ export function GameHud({
             <button
               type="button"
               tabIndex={-1}
+              aria-label={hud.mouseAimLocked ? 'Unlock mouse aim' : 'Lock mouse aim to screen'}
+              title="Mouse Screen Lock [J]"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMouseAim();
+              }}
+              className={`w-8 h-8 flex items-center justify-center border cursor-pointer transition-colors ${
+                hud.mouseAimLocked
+                  ? 'bg-sky-400 text-[#0b0e14] border-sky-300'
+                  : 'bg-[#0b0e14]/82 hover:bg-[#1a2232] text-sky-300 border-white/15'
+              }`}
+            >
+              <Crosshair className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
               aria-label="Realism and Filmic FX settings"
-              title="Realism FX [G]"
+              title="Controls & Realism FX [G]"
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleGraphics();
@@ -202,16 +223,66 @@ export function GameHud({
         </div>
       </div>
 
-      {/* CENTER OVERLAYS: Aim Crosshair (subtle dot when holding weapon on foot) + Dynamic Banners */}
-      {!hud.inVehicle && hud.weapon !== 'unarmed' && (
-        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-          <svg viewBox="0 0 24 24" className="w-5 h-5 opacity-80">
-            <circle cx="12" cy="12" r="2.2" fill="#ffffff" stroke="#0b0e14" strokeWidth="1.2" />
-            <line x1="12" y1="3" x2="12" y2="7" stroke="#ffffff" strokeWidth="1.2" />
-            <line x1="12" y1="17" x2="12" y2="21" stroke="#ffffff" strokeWidth="1.2" />
-            <line x1="3" y1="12" x2="7" y2="12" stroke="#ffffff" strokeWidth="1.2" />
-            <line x1="17" y1="12" x2="21" y2="12" stroke="#ffffff" strokeWidth="1.2" />
-          </svg>
+      {/* CENTER OVERLAYS: Dynamic Drag-Headshot Crosshair + Target HP Bar + Damage Hitmarker */}
+      {!hud.inVehicle && (hud.weapon !== 'unarmed' || hud.mouseAimLocked) && (
+        <div
+          data-testid="aim-crosshair"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
+        >
+          <div className="relative flex items-center justify-center">
+            <svg viewBox="0 0 28 28" className="w-7 h-7">
+              {(() => {
+                const color =
+                  hud.aimTargetZone === 'head'
+                    ? '#ef4444'
+                    : hud.aimTargetZone === 'body'
+                    ? '#f59e0b'
+                    : '#ffffff';
+                return (
+                  <>
+                    <circle cx="14" cy="14" r="2.2" fill={color} stroke="#0b0e14" strokeWidth="1.2" />
+                    <line x1="14" y1="3" x2="14" y2="8.5" stroke={color} strokeWidth="1.4" />
+                    <line x1="14" y1="19.5" x2="14" y2="25" stroke={color} strokeWidth="1.4" />
+                    <line x1="3" y1="14" x2="8.5" y2="14" stroke={color} strokeWidth="1.4" />
+                    <line x1="19.5" y1="14" x2="25" y2="14" stroke={color} strokeWidth="1.4" />
+                  </>
+                );
+              })()}
+              {hud.hitFeedback && (
+                <g stroke={hud.hitFeedback.zone === 'head' ? '#ef4444' : '#fbbf24'} strokeWidth="2.1">
+                  <line x1="6" y1="6" x2="10.5" y2="10.5" />
+                  <line x1="22" y1="6" x2="17.5" y2="10.5" />
+                  <line x1="6" y1="22" x2="10.5" y2="17.5" />
+                  <line x1="22" y1="22" x2="17.5" y2="17.5" />
+                </g>
+              )}
+            </svg>
+
+            {hud.hitFeedback && (
+              <div
+                key={hud.hitFeedback.seq}
+                data-testid="hit-damage-callout"
+                className={`absolute left-8 top-1/2 -translate-y-1/2 whitespace-nowrap font-display font-extrabold tracking-wide hud-num-stroke ${
+                  hud.hitFeedback.zone === 'head'
+                    ? 'text-red-500 text-lg'
+                    : 'text-amber-300 text-sm'
+                }`}
+              >
+                {hud.hitFeedback.zone === 'head' ? `HEAD -${hud.hitFeedback.damage}` : `-${hud.hitFeedback.damage}`}
+              </div>
+            )}
+          </div>
+
+          {hud.aimTargetHp !== null && (
+            <div className="mt-1.5 w-12 bg-[#0b0e14]/85 border border-white/25 p-[1px]">
+              <div
+                className={`h-1 transition-all duration-100 ${
+                  hud.aimTargetZone === 'head' ? 'bg-red-500' : 'bg-amber-400'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, hud.aimTargetHp))}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -301,7 +372,7 @@ export function GameHud({
             </div>
           ) : (
             <div className="text-right text-[11px] text-slate-200/80 hud-text-stroke hidden sm:block">
-              [E] Supercar · [G] Realism FX · [T] Sky · [C] Roll · [V] Camera
+              [J] Mouse Aim · [E] Supercar · [G] Sens &amp; FX · [T] Sky · [C] Roll
             </div>
           )}
         </div>
@@ -310,8 +381,12 @@ export function GameHud({
       <GraphicsDrawer
         open={graphicsOpen}
         graphics={hud.graphics}
+        mouseSensitivity={hud.mouseSensitivity}
+        mouseAimLocked={hud.mouseAimLocked}
         onClose={onToggleGraphics}
         onUpdate={onUpdateGraphics}
+        onSetSensitivity={onSetSensitivity}
+        onToggleMouseAim={onToggleMouseAim}
       />
     </div>
   );

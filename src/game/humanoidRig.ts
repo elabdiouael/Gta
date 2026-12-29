@@ -33,52 +33,254 @@ export interface HumanoidRig {
   muzzleFlash: THREE.Mesh;
   contactShadow: THREE.Mesh;
   applyPose: (pose: HumanoidPose, dt: number) => void;
+  setSeatedPose: (steerAngle?: number) => void;
   setWeapon: (weapon: WeaponId) => void;
   triggerMuzzleFlash: () => void;
   updateMuzzleFlash: (dt: number) => void;
 }
 
-// Shared reusable geometries across all articulated humanoids (player, police, pedestrians)
-let sharedHumanGeos: {
-  pelvis: THREE.BoxGeometry;
-  torso: THREE.BoxGeometry;
-  jacketCollar: THREE.CylinderGeometry;
-  neck: THREE.CylinderGeometry;
-  head: THREE.SphereGeometry;
-  hairCap: THREE.SphereGeometry;
-  shades: THREE.BoxGeometry;
-  upperLimb: THREE.CapsuleGeometry;
-  forearm: THREE.CapsuleGeometry;
-  hand: THREE.SphereGeometry;
-  thigh: THREE.CapsuleGeometry;
-  shin: THREE.CapsuleGeometry;
-  shoe: THREE.BoxGeometry;
-  badge: THREE.BoxGeometry;
-  capBrim: THREE.BoxGeometry;
+/**
+ * Shared Blender-sculpted anatomical LatheGeometry library reused across all characters
+ * (protagonist, SC-PD officers, civilians, and seated car drivers) for organic silhouettes & fast rendering.
+ */
+let sharedSculptedGeos: {
+  pelvis: THREE.LatheGeometry;
+  torso: THREE.LatheGeometry;
+  collar: THREE.LatheGeometry;
+  neck: THREE.LatheGeometry;
+  head: THREE.LatheGeometry;
+  hairVolume: THREE.SphereGeometry;
+  hairFront: THREE.SphereGeometry;
+  ear: THREE.SphereGeometry;
+  nose: THREE.ConeGeometry;
+  eye: THREE.SphereGeometry;
+  brow: THREE.BoxGeometry;
+  shadesFrame: THREE.BoxGeometry;
+  shadesLens: THREE.BoxGeometry;
+  upperArm: THREE.LatheGeometry;
+  forearm: THREE.LatheGeometry;
+  handPalm: THREE.BoxGeometry;
+  handFingers: THREE.BoxGeometry;
+  thigh: THREE.LatheGeometry;
+  shin: THREE.LatheGeometry;
+  shoeUpper: THREE.LatheGeometry;
+  shoeSole: THREE.BoxGeometry;
+  jointShoulder: THREE.SphereGeometry;
+  jointKnee: THREE.SphereGeometry;
+  jointElbow: THREE.SphereGeometry;
+  badge: THREE.CylinderGeometry;
+  capCrown: THREE.LatheGeometry;
+  capBrim: THREE.CylinderGeometry;
   shadowDisc: THREE.CircleGeometry;
 } | null = null;
 
-function getSharedHumanGeos() {
-  if (sharedHumanGeos) return sharedHumanGeos;
-  sharedHumanGeos = {
-    pelvis: new THREE.BoxGeometry(0.32, 0.16, 0.21),
-    torso: new THREE.BoxGeometry(0.38, 0.44, 0.23),
-    jacketCollar: new THREE.CylinderGeometry(0.11, 0.13, 0.08, 10),
-    neck: new THREE.CylinderGeometry(0.055, 0.065, 0.11, 8),
-    head: new THREE.SphereGeometry(0.115, 14, 12),
-    hairCap: new THREE.SphereGeometry(0.122, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    shades: new THREE.BoxGeometry(0.17, 0.045, 0.055),
-    upperLimb: new THREE.CapsuleGeometry(0.052, 0.21, 6, 8),
-    forearm: new THREE.CapsuleGeometry(0.044, 0.19, 6, 8),
-    hand: new THREE.SphereGeometry(0.042, 8, 8),
-    thigh: new THREE.CapsuleGeometry(0.072, 0.31, 6, 8),
-    shin: new THREE.CapsuleGeometry(0.056, 0.3, 6, 8),
-    shoe: new THREE.BoxGeometry(0.1, 0.08, 0.22),
-    badge: new THREE.BoxGeometry(0.06, 0.06, 0.02),
-    capBrim: new THREE.BoxGeometry(0.16, 0.02, 0.12),
+function createEllipticalLathe(
+  pts: [number, number][],
+  segments: number,
+  scaleX: number,
+  scaleZ: number
+): THREE.LatheGeometry {
+  const vecs = pts.map(([r, y]) => new THREE.Vector2(r, y));
+  const geo = new THREE.LatheGeometry(vecs, segments);
+  geo.scale(scaleX, 1, scaleZ);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function getSharedSculptedGeos() {
+  if (sharedSculptedGeos) return sharedSculptedGeos;
+
+  // Anatomical tapered pelvis / hips
+  const pelvis = createEllipticalLathe(
+    [
+      [0.01, -0.09],
+      [0.14, -0.07],
+      [0.17, -0.01],
+      [0.165, 0.06],
+      [0.15, 0.1],
+      [0.01, 0.105],
+    ],
+    18,
+    1.0,
+    0.68
+  );
+
+  // Athletic V-taper sculpted torso / tailored jacket (seamless jacket hem draping over waist -> chest -> shoulders)
+  const torso = createEllipticalLathe(
+    [
+      [0.01, -0.045],
+      [0.168, -0.035],
+      [0.174, 0.08],
+      [0.194, 0.22],
+      [0.214, 0.34],
+      [0.212, 0.415],
+      [0.168, 0.468],
+      [0.086, 0.495],
+      [0.01, 0.5],
+    ],
+    20,
+    1.04,
+    0.68
+  );
+
+  // Tailored standing jacket collar
+  const collar = createEllipticalLathe(
+    [
+      [0.085, 0.0],
+      [0.098, 0.03],
+      [0.092, 0.075],
+      [0.078, 0.08],
+    ],
+    16,
+    1.0,
+    0.92
+  );
+
+  // Anatomical neck with trapezius flare at base
+  const neck = createEllipticalLathe(
+    [
+      [0.082, 0.0],
+      [0.06, 0.04],
+      [0.056, 0.105],
+      [0.06, 0.125],
+    ],
+    14,
+    1.0,
+    0.94
+  );
+
+  // Realistic organic cranium + tapered jaw & chin (no sphere-head look!)
+  const head = createEllipticalLathe(
+    [
+      [0.008, -0.005], // chin point
+      [0.054, 0.015], // jawline
+      [0.088, 0.052], // lower cheeks
+      [0.102, 0.102], // cheekbones
+      [0.108, 0.155], // temples / brow
+      [0.104, 0.205], // upper skull
+      [0.076, 0.242], // crown curve
+      [0.01, 0.256], // top apex
+    ],
+    20,
+    0.92,
+    1.04
+  );
+
+  // Sculpted muscular upper arm (wide deltoid -> bicep curve -> narrow elbow)
+  const upperArm = createEllipticalLathe(
+    [
+      [0.044, -0.28],
+      [0.048, -0.22],
+      [0.058, -0.14],
+      [0.063, -0.06],
+      [0.06, 0.0],
+      [0.01, 0.02],
+    ],
+    14,
+    1.0,
+    0.94
+  );
+
+  // Sculpted forearm (muscular upper forearm tapering gracefully to wrist)
+  const forearm = createEllipticalLathe(
+    [
+      [0.031, -0.26],
+      [0.035, -0.19],
+      [0.047, -0.09],
+      [0.05, -0.02],
+      [0.044, 0.01],
+    ],
+    14,
+    1.0,
+    0.92
+  );
+
+  // Athletic tapered thigh (quadriceps curve down to knee)
+  const thigh = createEllipticalLathe(
+    [
+      [0.058, -0.42],
+      [0.068, -0.32],
+      [0.085, -0.18],
+      [0.095, -0.05],
+      [0.088, 0.025],
+    ],
+    16,
+    0.98,
+    1.05
+  );
+
+  // Anatomical lower leg (gastrocnemius calf contour tapering to ankle)
+  const shin = createEllipticalLathe(
+    [
+      [0.038, -0.41],
+      [0.044, -0.31],
+      [0.063, -0.16],
+      [0.061, -0.06],
+      [0.056, 0.01],
+    ],
+    16,
+    0.95,
+    1.04
+  );
+
+  // Sculpted sneaker / tactical boot upper
+  const shoeUpper = createEllipticalLathe(
+    [
+      [0.048, 0.0],
+      [0.056, 0.035],
+      [0.052, 0.07],
+      [0.042, 0.095],
+    ],
+    14,
+    0.92,
+    1.85
+  );
+
+  // Peaked SC-PD Police Officer Cap Crown
+  const capCrown = createEllipticalLathe(
+    [
+      [0.104, 0.0],
+      [0.106, 0.028],
+      [0.124, 0.062],
+      [0.118, 0.082],
+      [0.02, 0.088],
+    ],
+    18,
+    0.98,
+    1.06
+  );
+
+  sharedSculptedGeos = {
+    pelvis,
+    torso,
+    collar,
+    neck,
+    head,
+    hairVolume: new THREE.SphereGeometry(0.114, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.72),
+    hairFront: new THREE.SphereGeometry(0.082, 12, 8),
+    ear: new THREE.SphereGeometry(0.022, 8, 8),
+    nose: new THREE.ConeGeometry(0.015, 0.042, 6),
+    eye: new THREE.SphereGeometry(0.012, 8, 8),
+    brow: new THREE.BoxGeometry(0.032, 0.008, 0.012),
+    shadesFrame: new THREE.BoxGeometry(0.17, 0.042, 0.022),
+    shadesLens: new THREE.BoxGeometry(0.068, 0.038, 0.018),
+    upperArm,
+    forearm,
+    handPalm: new THREE.BoxGeometry(0.042, 0.072, 0.062),
+    handFingers: new THREE.BoxGeometry(0.038, 0.058, 0.046),
+    thigh,
+    shin,
+    shoeUpper,
+    shoeSole: new THREE.BoxGeometry(0.102, 0.026, 0.235),
+    jointShoulder: new THREE.SphereGeometry(0.056, 12, 10),
+    jointKnee: new THREE.SphereGeometry(0.058, 12, 10),
+    jointElbow: new THREE.SphereGeometry(0.048, 10, 8),
+    badge: new THREE.CylinderGeometry(0.026, 0.022, 0.012, 6),
+    capCrown,
+    capBrim: new THREE.CylinderGeometry(0.112, 0.118, 0.014, 14, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
     shadowDisc: new THREE.CircleGeometry(0.55, 16),
   };
-  return sharedHumanGeos;
+  return sharedSculptedGeos;
 }
 
 export function createHumanoidRig(
@@ -86,15 +288,18 @@ export function createHumanoidRig(
   contactShadowMap: THREE.Texture,
   castShadow = true
 ): HumanoidRig {
-  const g = getSharedHumanGeos();
+  const g = getSharedSculptedGeos();
   const root = new THREE.Group();
   const bodyScaleGroup = new THREE.Group();
   root.add(bodyScaleGroup);
 
-  const jacketMat = new THREE.MeshStandardMaterial({
+  // Rich PBR fabric, leather, and skin shading
+  const jacketMat = new THREE.MeshPhysicalMaterial({
     color: appearance.jacketColor,
-    roughness: 0.62,
+    roughness: appearance.isPolice ? 0.56 : 0.48,
     metalness: 0.08,
+    clearcoat: appearance.isProtagonist ? 0.22 : 0.08,
+    clearcoatRoughness: 0.45,
   });
   const shirtMat = new THREE.MeshStandardMaterial({
     color: appearance.shirtColor,
@@ -103,28 +308,51 @@ export function createHumanoidRig(
   });
   const pantsMat = new THREE.MeshStandardMaterial({
     color: appearance.pantsColor,
-    roughness: 0.82,
-    metalness: 0.04,
+    roughness: 0.8,
+    metalness: 0.05,
   });
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhysicalMaterial({
     color: appearance.skinColor,
-    roughness: 0.58,
-    metalness: 0.02,
+    roughness: 0.52,
+    metalness: 0.01,
+    sheen: 0.25,
+    sheenRoughness: 0.7,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: appearance.hairColor,
-    roughness: 0.85,
-    metalness: 0.05,
+    roughness: 0.74,
+    metalness: 0.06,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
     color: appearance.shoeColor,
-    roughness: 0.45,
-    metalness: 0.12,
+    roughness: 0.42,
+    metalness: 0.14,
   });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: appearance.isPolice ? 0xf59e0b : 0x111827,
-    roughness: 0.2,
-    metalness: 0.85,
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: appearance.isPolice ? 0x0b0e14 : 0xe2e8f0,
+    roughness: 0.65,
+    metalness: 0.04,
+  });
+  const darkLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0x11151d,
+    roughness: 0.34,
+    metalness: 0.22,
+  });
+  const goldHardwareMat = new THREE.MeshStandardMaterial({
+    color: appearance.isPolice ? 0xf5b942 : 0x94a3b8,
+    roughness: 0.18,
+    metalness: 0.92,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0e14,
+    roughness: 0.12,
+    metalness: 0.1,
+  });
+  const lensMat = new THREE.MeshPhysicalMaterial({
+    color: 0x09121e,
+    roughness: 0.05,
+    metalness: 0.75,
+    clearcoat: 1.0,
   });
 
   const setShadows = (m: THREE.Mesh) => {
@@ -133,11 +361,11 @@ export function createHumanoidRig(
     return m;
   };
 
-  // Contact shadow disc grounded at y = 0.02
+  // Contact shadow disc grounded at y = 0.025
   const shadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowMap,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.56,
     depthWrite: false,
   });
   const contactShadow = new THREE.Mesh(g.shadowDisc, shadowMat);
@@ -145,119 +373,209 @@ export function createHumanoidRig(
   contactShadow.position.y = 0.025;
   root.add(contactShadow);
 
-  // Pelvis (center of mass at y ~ 0.96m)
+  // =========================================================================
+  // 1. SCULPTED PELVIS & BELT / POLICE DUTY RIG
+  // =========================================================================
   const pelvis = new THREE.Group();
-  pelvis.position.set(0, 0.96, 0);
+  pelvis.position.set(0, 0.95, 0);
   bodyScaleGroup.add(pelvis);
 
   const pelvisMesh = setShadows(new THREE.Mesh(g.pelvis, pantsMat));
   pelvis.add(pelvisMesh);
 
-  // Belt detail
-  const beltMesh = new THREE.Mesh(new THREE.BoxGeometry(0.335, 0.045, 0.225), accentMat);
-  beltMesh.position.y = 0.05;
-  pelvis.add(beltMesh);
+  // Leather belt + metallic center buckle
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.02, 8, 18), darkLeatherMat);
+  belt.rotation.x = Math.PI * 0.5;
+  belt.scale.set(1.16, 0.8, 1);
+  belt.position.y = 0.065;
+  pelvis.add(belt);
 
-  // Spine & Upper Torso (athletic V-taper bomber jacket)
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.036, 0.02), goldHardwareMat);
+  buckle.position.set(0, 0.065, 0.125);
+  pelvis.add(buckle);
+
+  if (appearance.isPolice) {
+    // Duty pouches & thigh holster detail
+    for (const px of [-0.155, 0.155]) {
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.085, 0.065), darkLeatherMat);
+      pouch.position.set(px, 0.04, 0.02);
+      pelvis.add(pouch);
+    }
+  }
+
+  // =========================================================================
+  // 2. ATHLETIC SCULPTED TORSO, JACKET LAPELS & TACTICAL DETAILS
+  // =========================================================================
   const spine = new THREE.Group();
-  spine.position.set(0, 0.08, 0);
+  spine.position.set(0, 0.075, 0);
   pelvis.add(spine);
 
   const torsoMesh = setShadows(new THREE.Mesh(g.torso, jacketMat));
-  torsoMesh.position.set(0, 0.24, 0);
-  torsoMesh.scale.set(1.06, 1.0, 1.04);
   spine.add(torsoMesh);
 
-  // Sculpted upper chest / back yoke for realistic athletic silhouette
-  const chestYoke = setShadows(new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.19, 0.25), jacketMat));
-  chestYoke.position.set(0, 0.36, 0);
-  spine.add(chestYoke);
-
-  // Front shirt lapel V-stripe for clear front silhouette read
-  const shirtPanel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.36, 0.02), shirtMat);
-  shirtPanel.position.set(0, 0.24, 0.122);
+  // Front open-jacket V-shirt panel + twin sculpted lapels
+  const shirtPanel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.37, 0.03), shirtMat);
+  shirtPanel.position.set(0, 0.25, 0.124);
   spine.add(shirtPanel);
 
-  // Jacket collar
-  const collar = new THREE.Mesh(g.jacketCollar, jacketMat);
-  collar.position.set(0, 0.46, 0);
-  spine.add(collar);
-
-  if (appearance.isPolice) {
-    const badge = new THREE.Mesh(g.badge, accentMat);
-    badge.position.set(0.1, 0.32, 0.13);
-    spine.add(badge);
-  } else if (appearance.isProtagonist) {
-    // Sleek athletic shoulder piping & subtle tactical back detail
-    const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.32, 0.26), accentMat);
-    stripeL.position.set(-0.17, 0.25, 0);
-    spine.add(stripeL);
-    const stripeR = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.32, 0.26), accentMat);
-    stripeR.position.set(0.17, 0.25, 0);
-    spine.add(stripeR);
+  for (const side of [-1, 1]) {
+    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.22, 0.024), jacketMat);
+    lapel.position.set(side * 0.068, 0.34, 0.132);
+    lapel.rotation.z = side * 0.22;
+    spine.add(lapel);
   }
 
-  // Head & Neck
+  // Tailored jacket collar
+  const collarMesh = setShadows(new THREE.Mesh(g.collar, jacketMat));
+  collarMesh.position.set(0, 0.465, -0.005);
+  spine.add(collarMesh);
+
+  if (appearance.isPolice) {
+    // Tactical Kevlar vest plate + Gold SC-PD Chest Shield + Shoulder Radio Mic!
+    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.24), darkLeatherMat);
+    vest.position.set(0, 0.27, 0.01);
+    spine.add(vest);
+
+    const badge = new THREE.Mesh(g.badge, goldHardwareMat);
+    badge.rotation.x = Math.PI * 0.5;
+    badge.position.set(0.095, 0.34, 0.136);
+    spine.add(badge);
+
+    // Shoulder radio mic
+    const radioMic = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.055, 0.032), darkLeatherMat);
+    radioMic.position.set(-0.14, 0.42, 0.085);
+    spine.add(radioMic);
+
+    // Silver shoulder epaulettes
+    for (const side of [-1, 1]) {
+      const ep = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.016, 0.042), goldHardwareMat);
+      ep.position.set(side * 0.165, 0.465, 0);
+      spine.add(ep);
+    }
+  } else if (appearance.isProtagonist) {
+    // Sleek metallic center zip on tailored leather jacket
+    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.36, 0.018), goldHardwareMat);
+    zip.position.set(0, 0.24, 0.142);
+    spine.add(zip);
+  }
+
+  // =========================================================================
+  // 3. SCULPTED ANATOMICAL HEAD, FACE FEATURES & HAIR / POLICE CAP
+  // =========================================================================
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.48, 0);
+  headGroup.position.set(0, 0.49, 0);
   spine.add(headGroup);
 
   const neckMesh = setShadows(new THREE.Mesh(g.neck, skinMat));
-  neckMesh.position.set(0, 0.05, 0);
+  neckMesh.position.set(0, -0.015, 0);
   headGroup.add(neckMesh);
 
   const headMesh = setShadows(new THREE.Mesh(g.head, skinMat));
-  headMesh.position.set(0, 0.175, 0);
-  headMesh.scale.set(0.92, 1.08, 0.96);
+  headMesh.position.set(0, 0.08, 0.008);
   headGroup.add(headMesh);
 
-  const hairMesh = setShadows(new THREE.Mesh(g.hairCap, appearance.isPolice ? jacketMat : hairMat));
-  hairMesh.position.set(0, 0.195, -0.008);
-  hairMesh.rotation.x = -0.18;
-  headGroup.add(hairMesh);
+  // Sculpted Ears + Nose Bridge + Eyes + Eyebrows
+  const nose = new THREE.Mesh(g.nose, skinMat);
+  nose.rotation.x = Math.PI * 0.42;
+  nose.position.set(0, 0.185, 0.115);
+  headGroup.add(nose);
 
-  if (appearance.isPolice) {
-    const capBrim = new THREE.Mesh(g.capBrim, accentMat);
-    capBrim.position.set(0, 0.23, 0.09);
-    headGroup.add(capBrim);
-  } else if (appearance.isProtagonist) {
-    // Iconic Solaris aviator sunglasses
-    const shades = new THREE.Mesh(g.shades, accentMat);
-    shades.position.set(0, 0.185, 0.092);
-    headGroup.add(shades);
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(g.ear, skinMat);
+    ear.scale.set(0.6, 1.3, 0.9);
+    ear.position.set(side * 0.098, 0.185, 0.0);
+    headGroup.add(ear);
+
+    const eye = new THREE.Mesh(g.eye, eyeMat);
+    eye.position.set(side * 0.036, 0.205, 0.098);
+    headGroup.add(eye);
+
+    const brow = new THREE.Mesh(g.brow, hairMat);
+    brow.position.set(side * 0.036, 0.226, 0.102);
+    brow.rotation.z = -side * 0.08;
+    headGroup.add(brow);
   }
 
-  const jointSphereGeo = new THREE.SphereGeometry(0.068, 10, 8);
-  const smallJointGeo = new THREE.SphereGeometry(0.054, 10, 8);
+  if (appearance.isPolice) {
+    // Authentic Peaked SC-PD Police Cap with glossy black visor brim & gold shield!
+    const capCrown = setShadows(new THREE.Mesh(g.capCrown, jacketMat));
+    capCrown.position.set(0, 0.245, 0.004);
+    capCrown.rotation.x = -0.06;
+    headGroup.add(capCrown);
 
-  // Helper to construct articulated leg with seamless knee joint sphere
+    const capBrim = new THREE.Mesh(g.capBrim, darkLeatherMat);
+    capBrim.position.set(0, 0.248, 0.052);
+    capBrim.rotation.x = 0.14;
+    headGroup.add(capBrim);
+
+    const capBand = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.008, 6, 18), goldHardwareMat);
+    capBand.rotation.x = Math.PI * 0.5;
+    capBand.position.set(0, 0.258, 0.008);
+    headGroup.add(capBand);
+
+    const capShield = new THREE.Mesh(g.badge, goldHardwareMat);
+    capShield.scale.setScalar(0.72);
+    capShield.rotation.x = Math.PI * 0.5;
+    capShield.position.set(0, 0.292, 0.118);
+    headGroup.add(capShield);
+  } else {
+    // Sculpted layered modern hair silhouette covering crown and nape cleanly
+    const hairCrown = setShadows(new THREE.Mesh(g.hairVolume, hairMat));
+    hairCrown.scale.set(1.02, 1.14, 1.13);
+    hairCrown.position.set(0, 0.226, -0.008);
+    hairCrown.rotation.x = -0.18;
+    headGroup.add(hairCrown);
+
+    const hairWave = setShadows(new THREE.Mesh(g.hairFront, hairMat));
+    hairWave.scale.set(1.08, 0.52, 0.88);
+    hairWave.position.set(0, 0.312, 0.036);
+    hairWave.rotation.x = 0.15;
+    headGroup.add(hairWave);
+
+    if (appearance.isProtagonist) {
+      // Sleek metallic-frame Solaris aviator sunglasses
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.01, 0.018), goldHardwareMat);
+      bridge.position.set(0, 0.214, 0.112);
+      headGroup.add(bridge);
+      for (const side of [-1, 1]) {
+        const lens = new THREE.Mesh(g.shadesLens, lensMat);
+        lens.position.set(side * 0.042, 0.204, 0.112);
+        headGroup.add(lens);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 4. SCULPTED ARTICULATED LEGS & BOOTS/SNEAKERS
+  // =========================================================================
   const buildLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.105, -0.04, 0);
+    hip.position.set(side * 0.11, -0.04, 0);
     pelvis.add(hip);
 
     const thigh = setShadows(new THREE.Mesh(g.thigh, pantsMat));
-    thigh.position.set(0, -0.21, 0);
     hip.add(thigh);
 
     const knee = new THREE.Group();
-    knee.position.set(0, -0.43, 0);
+    knee.position.set(0, -0.42, 0);
     hip.add(knee);
 
-    const kneeCap = new THREE.Mesh(jointSphereGeo, pantsMat);
+    const kneeCap = new THREE.Mesh(g.jointKnee, pantsMat);
     knee.add(kneeCap);
 
     const shin = setShadows(new THREE.Mesh(g.shin, pantsMat));
-    shin.position.set(0, -0.21, 0);
     knee.add(shin);
 
     const ankle = new THREE.Group();
-    ankle.position.set(0, -0.43, 0);
+    ankle.position.set(0, -0.415, 0);
     knee.add(ankle);
 
-    const shoe = setShadows(new THREE.Mesh(g.shoe, shoeMat));
-    shoe.position.set(0, -0.03, 0.05);
-    ankle.add(shoe);
+    // Sculpted athletic sneaker / boot with distinct sole midsole
+    const shoeUpper = setShadows(new THREE.Mesh(g.shoeUpper, shoeMat));
+    shoeUpper.position.set(0, -0.068, 0.048);
+    const shoeSole = setShadows(new THREE.Mesh(g.shoeSole, soleMat));
+    shoeSole.position.set(0, -0.072, 0.052);
+    ankle.add(shoeUpper, shoeSole);
 
     return { hip, knee, ankle };
   };
@@ -265,34 +583,41 @@ export function createHumanoidRig(
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
-  // Helper to construct articulated arm with sculpted deltoid shoulder & elbow joint spheres
+  // =========================================================================
+  // 5. SCULPTED ARTICULATED ARMS, ELBOWS & REALISTIC HANDS
+  // =========================================================================
   const buildArm = (side: -1 | 1) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.245, 0.4, 0);
+    shoulder.position.set(side * 0.214, 0.39, 0);
     spine.add(shoulder);
 
-    const deltoid = setShadows(new THREE.Mesh(jointSphereGeo, jacketMat));
-    deltoid.scale.set(1.05, 1.0, 1.05);
+    const deltoid = setShadows(new THREE.Mesh(g.jointShoulder, jacketMat));
+    deltoid.scale.set(1.0, 0.96, 0.95);
     shoulder.add(deltoid);
 
-    const upperArm = setShadows(new THREE.Mesh(g.upperLimb, jacketMat));
-    upperArm.position.set(0, -0.145, 0);
+    const upperArm = setShadows(new THREE.Mesh(g.upperArm, jacketMat));
     shoulder.add(upperArm);
 
     const elbow = new THREE.Group();
-    elbow.position.set(0, -0.295, 0);
+    elbow.position.set(0, -0.28, 0);
     shoulder.add(elbow);
 
-    const elbowCap = new THREE.Mesh(smallJointGeo, appearance.isProtagonist ? jacketMat : skinMat);
+    const forearmMat = appearance.isProtagonist || appearance.isPolice ? jacketMat : skinMat;
+    const elbowCap = new THREE.Mesh(g.jointElbow, forearmMat);
     elbow.add(elbowCap);
 
-    const forearm = setShadows(new THREE.Mesh(g.forearm, appearance.isProtagonist ? jacketMat : skinMat));
-    forearm.position.set(0, -0.135, 0);
+    const forearm = setShadows(new THREE.Mesh(g.forearm, forearmMat));
     elbow.add(forearm);
 
-    const hand = setShadows(new THREE.Mesh(g.hand, skinMat));
-    hand.position.set(0, -0.275, 0.01);
-    elbow.add(hand);
+    // Sculpted hand (palm + slightly curled fingers)
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.285, 0.012);
+    const palm = setShadows(new THREE.Mesh(g.handPalm, skinMat));
+    const fingers = setShadows(new THREE.Mesh(g.handFingers, skinMat));
+    fingers.position.set(0, -0.05, 0.014);
+    fingers.rotation.x = 0.25;
+    handGroup.add(palm, fingers);
+    elbow.add(handGroup);
 
     return { shoulder, elbow };
   };
@@ -300,24 +625,26 @@ export function createHumanoidRig(
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Attach weapons to right hand (hidden when unarmed)
+  // =========================================================================
+  // 6. DETAILED SERVICE PISTOL & TACTICAL CARBINE ATTACHMENTS
+  // =========================================================================
   const weaponMetal = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.28,
-    metalness: 0.85,
+    color: 0x1b2230,
+    roughness: 0.24,
+    metalness: 0.88,
   });
   const weaponAccent = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     roughness: 0.3,
-    metalness: 0.6,
+    metalness: 0.65,
   });
 
   const pistolMesh = new THREE.Group();
-  pistolMesh.position.set(0, -0.28, 0.05);
+  pistolMesh.position.set(0, -0.295, 0.05);
   pistolMesh.rotation.x = Math.PI * 0.5;
-  const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.055, 0.22), weaponMetal);
+  const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.052, 0.22), weaponMetal);
   pSlide.position.set(0, 0.04, 0.08);
-  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.055), weaponMetal);
+  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.11, 0.052), darkLeatherMat);
   pGrip.position.set(0, -0.02, 0.01);
   pGrip.rotation.x = 0.22;
   pistolMesh.add(pSlide, pGrip);
@@ -325,28 +652,27 @@ export function createHumanoidRig(
   rightArm.elbow.add(pistolMesh);
 
   const carbineMesh = new THREE.Group();
-  carbineMesh.position.set(0, -0.28, 0.06);
+  carbineMesh.position.set(0, -0.295, 0.06);
   carbineMesh.rotation.x = Math.PI * 0.5;
-  const cBody = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.085, 0.48), weaponMetal);
+  const cBody = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.082, 0.48), weaponMetal);
   cBody.position.set(0, 0.045, 0.16);
-  const cBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8), weaponMetal);
+  const cBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.28, 8), weaponMetal);
   cBarrel.rotation.x = Math.PI * 0.5;
   cBarrel.position.set(0, 0.055, 0.48);
-  const cMag = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.15, 0.055), weaponAccent);
+  const cMag = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.15, 0.052), weaponAccent);
   cMag.position.set(0, -0.05, 0.18);
   cMag.rotation.x = -0.18;
   carbineMesh.add(cBody, cBarrel, cMag);
   carbineMesh.visible = false;
   rightArm.elbow.add(carbineMesh);
 
-  // Muzzle flash cone
   const flashMat = new THREE.MeshBasicMaterial({
     color: 0xffd166,
     transparent: true,
     opacity: 0.92,
   });
   const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 7), flashMat);
-  muzzleFlash.position.set(0, -0.28, 0.45);
+  muzzleFlash.position.set(0, -0.295, 0.45);
   muzzleFlash.rotation.x = Math.PI * 0.5;
   muzzleFlash.visible = false;
   rightArm.elbow.add(muzzleFlash);
@@ -392,6 +718,38 @@ export function createHumanoidRig(
     bodyScaleGroup.scale.y = damp(bodyScaleGroup.scale.y, pose.bodyScaleY, 14, dt);
   };
 
+  /**
+   * Snaps the articulated human into a natural seated driving posture (hands gripping steering wheel!).
+   */
+  const setSeatedPose = (steerAngle = 0) => {
+    contactShadow.visible = false;
+    pelvis.position.set(0, 0.12, 0);
+    pelvis.rotation.set(0, 0, 0);
+    spine.rotation.set(-0.18, 0, 0);
+    headGroup.rotation.set(0.12, -steerAngle * 0.45, 0);
+
+    // Legs bent naturally toward pedals
+    leftLeg.hip.rotation.set(-1.35, 0, 0.08);
+    leftLeg.knee.rotation.set(1.25, 0, 0);
+    leftLeg.ankle.rotation.set(0.1, 0, 0);
+
+    rightLeg.hip.rotation.set(-1.35, 0, -0.08);
+    rightLeg.knee.rotation.set(1.25, 0, 0);
+    rightLeg.ankle.rotation.set(0.1, 0, 0);
+
+    // Both arms reaching forward onto the steering wheel (subtle steering twist!)
+    leftArm.shoulder.rotation.set(-1.02 - steerAngle * 0.25, 0, 0.18);
+    leftArm.elbow.rotation.set(-0.55, 0, 0);
+
+    rightArm.shoulder.rotation.set(-1.02 + steerAngle * 0.25, 0, -0.18);
+    rightArm.elbow.rotation.set(-0.55, 0, 0);
+
+    bodyScaleGroup.scale.set(0.84, 0.84, 0.84);
+    pistolMesh.visible = false;
+    carbineMesh.visible = false;
+    muzzleFlash.visible = false;
+  };
+
   const setWeapon = (weapon: WeaponId) => {
     pistolMesh.visible = weapon === 'pistol';
     carbineMesh.visible = weapon === 'carbine';
@@ -432,6 +790,7 @@ export function createHumanoidRig(
     muzzleFlash,
     contactShadow,
     applyPose,
+    setSeatedPose,
     setWeapon,
     triggerMuzzleFlash,
     updateMuzzleFlash,

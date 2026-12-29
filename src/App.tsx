@@ -39,6 +39,11 @@ const INITIAL_HUD: HudSnapshot = {
   muted: false,
   radioStation: 'Radio Off',
   cameraMode: 'chase',
+  mouseAimLocked: false,
+  mouseSensitivity: 1.0,
+  aimTargetZone: 'none',
+  aimTargetHp: null,
+  hitFeedback: null,
   graphics: {
     bloom: true,
     volumetricLight: true,
@@ -129,6 +134,8 @@ export default function App() {
           onSelectWeapon={(w) => engineRef.current?.selectWeapon(w)}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onCycleRadio={() => engineRef.current?.cycleRadio()}
+          onToggleMouseAim={() => engineRef.current?.toggleMouseAimLock()}
+          onSetSensitivity={(val) => engineRef.current?.setMouseSensitivity(val)}
         />
       )}
 

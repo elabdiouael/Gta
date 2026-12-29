@@ -4,8 +4,12 @@ import { GraphicsSettings } from '../game/types';
 interface GraphicsDrawerProps {
   open: boolean;
   graphics: GraphicsSettings;
+  mouseSensitivity: number;
+  mouseAimLocked: boolean;
   onClose: () => void;
   onUpdate: (patch: Partial<GraphicsSettings>) => void;
+  onSetSensitivity: (value: number) => void;
+  onToggleMouseAim: () => void;
 }
 
 const TOGGLES: { key: keyof Omit<GraphicsSettings, 'exposure'>; label: string; desc: string }[] = [
@@ -18,7 +22,16 @@ const TOGGLES: { key: keyof Omit<GraphicsSettings, 'exposure'>; label: string; d
   { key: 'motionBlur', label: 'Speed Motion Blur', desc: 'Radial velocity blur while racing' },
 ];
 
-export function GraphicsDrawer({ open, graphics, onClose, onUpdate }: GraphicsDrawerProps) {
+export function GraphicsDrawer({
+  open,
+  graphics,
+  mouseSensitivity,
+  mouseAimLocked,
+  onClose,
+  onUpdate,
+  onSetSensitivity,
+  onToggleMouseAim,
+}: GraphicsDrawerProps) {
   if (!open) return null;
 
   return (
@@ -29,7 +42,7 @@ export function GraphicsDrawer({ open, graphics, onClose, onUpdate }: GraphicsDr
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/12">
         <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-amber-400">
           <Sliders className="w-3.5 h-3.5" />
-          <span>Realism &amp; Filmic FX</span>
+          <span>Controls &amp; Realism FX</span>
         </div>
         <button
           type="button"
@@ -46,6 +59,48 @@ export function GraphicsDrawer({ open, graphics, onClose, onUpdate }: GraphicsDr
       </div>
 
       <div className="p-3 space-y-2">
+        {/* Player Aim Sensitivity & [J] Mouse Screen Lock */}
+        <div className="pb-2 border-b border-white/12 space-y-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMouseAim();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-left cursor-pointer transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white leading-tight">Mouse Screen Lock [J]</div>
+              <div className="text-[10px] text-slate-400 truncate">Move mouse to aim · Drag up = Headshot</div>
+            </div>
+            <span
+              className={`px-1.5 py-0.5 text-[10px] font-mono-hud font-bold uppercase shrink-0 ${
+                mouseAimLocked ? 'bg-sky-400 text-[#0b0e14]' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {mouseAimLocked ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          <div>
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-200 mb-1">
+              <label htmlFor="mouse-sensitivity-slider">Aim Sensitivity</label>
+              <span className="font-mono-hud text-amber-400">{mouseSensitivity.toFixed(2)}x</span>
+            </div>
+            <input
+              id="mouse-sensitivity-slider"
+              type="range"
+              min={0.25}
+              max={2.5}
+              step={0.05}
+              value={mouseSensitivity}
+              onChange={(e) => onSetSensitivity(parseFloat(e.target.value))}
+              className="w-full accent-amber-500 cursor-pointer"
+            />
+          </div>
+        </div>
+
         {TOGGLES.map((t) => {
           const active = graphics[t.key];
           return (

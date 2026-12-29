@@ -153,6 +153,11 @@ export interface HudSnapshot {
   muted: boolean;
   radioStation: string;
   cameraMode: 'chase' | 'cinematic' | 'hood';
+  mouseAimLocked: boolean;
+  mouseSensitivity: number;
+  aimTargetZone: 'none' | 'body' | 'head';
+  aimTargetHp: number | null;
+  hitFeedback: { zone: 'body' | 'head'; damage: number; seq: number } | null;
   graphics: GraphicsSettings;
   playerX: number;
   playerZ: number;
