@@ -1,0 +1,6 @@
+{
+  "name": "GTA VII: Solaris",
+  "description": "An expansive 3D open-world action sandbox set across six coastal districts of Solaris Bay, featuring articulated procedural character animations, drivable supercars and helicopters, dynamic day/night cycles, AI traffic, and police pursuits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
