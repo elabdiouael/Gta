@@ -1,7 +1,8 @@
 /**
  * Zero-dependency procedural Web Audio synthesizer for GTA VII: Solaris.
- * Synthesizes dynamic engine RPM, helicopter rotor chop, tire drift screech,
- * police sirens, footsteps, gunfire, crashes, mission chimes, and coastal synthwave radio.
+ * Synthesizes dynamic 6-gear engine RPM, turbo exhaust backfire pops, helicopter rotor chop,
+ * tire drift screech, dual-tone car horns, police bullhorn & sirens, tactical dispatch radio squelch,
+ * footsteps, gunfire, crashes, mission chimes, and 4 coastal/Maghreb synthwave radio stations.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -24,7 +25,12 @@ export class SoundEngine {
   private sirenPhase = 0;
   private noiseBuffer: AudioBuffer | null = null;
 
-  public readonly stations = ['Radio Off', 'Solaris FM · Sunset Synth', 'Vice Pulse · Deep Bass'];
+  public readonly stations = [
+    'Radio Off',
+    'Solaris FM · Sunset Synth',
+    'Vice Pulse · Deep Bass',
+    'Atlas Beats · Maghreb Drive',
+  ];
 
   public unlock() {
     if (this.ctx) {
@@ -34,14 +40,14 @@ export class SoundEngine {
       return;
     }
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : 0.34;
       this.masterGain.connect(this.ctx.destination);
 
-      // Shared white-noise buffer for gunfire, tire screech, footsteps, crashes
       const sampleRate = this.ctx.sampleRate;
       this.noiseBuffer = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
       const data = this.noiseBuffer.getChannelData(0);
@@ -124,8 +130,10 @@ export class SoundEngine {
     inVehicle: boolean;
     isHeli: boolean;
     speedRatio: number;
+    rpmRatio?: number;
     drifting: boolean;
     wantedStars: number;
+    playerSirenActive?: boolean;
     paused: boolean;
     dt: number;
   }) {
@@ -139,7 +147,6 @@ export class SoundEngine {
       return;
     }
 
-    // Engine / Helicopter Rotor sound
     if (params.inVehicle) {
       if (params.isHeli) {
         const chop = 0.5 + 0.5 * Math.sin(now * 62);
@@ -148,38 +155,38 @@ export class SoundEngine {
         this.engineFilter.frequency.setTargetAtTime(190 + chop * 180, now, 0.04);
         this.engineGain.gain.setTargetAtTime(0.14 + chop * 0.08, now, 0.05);
       } else {
-        const gearCycle = (params.speedRatio * 4.2) % 1;
-        const rpmFreq = 46 + gearCycle * 88 + params.speedRatio * 45;
-        this.engineOsc1.frequency.setTargetAtTime(rpmFreq, now, 0.06);
-        this.engineOsc2.frequency.setTargetAtTime(rpmFreq * 1.98, now, 0.06);
-        this.engineFilter.frequency.setTargetAtTime(220 + params.speedRatio * 680, now, 0.08);
+        const rpm = params.rpmRatio ?? (params.speedRatio * 4.2) % 1;
+        const rpmFreq = 44 + rpm * 102 + params.speedRatio * 38;
+        this.engineOsc1.frequency.setTargetAtTime(rpmFreq, now, 0.05);
+        this.engineOsc2.frequency.setTargetAtTime(rpmFreq * 1.98, now, 0.05);
+        this.engineFilter.frequency.setTargetAtTime(210 + rpm * 520 + params.speedRatio * 340, now, 0.06);
         this.engineGain.gain.setTargetAtTime(0.08 + params.speedRatio * 0.09, now, 0.06);
       }
     } else {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
     }
 
-    // Tire Screech
     if (this.driftGain) {
-      this.driftGain.gain.setTargetAtTime(params.inVehicle && !params.isHeli && params.drifting ? 0.1 : 0, now, 0.05);
+      this.driftGain.gain.setTargetAtTime(params.inVehicle && !params.isHeli && params.drifting ? 0.11 : 0, now, 0.05);
     }
 
-    // Police Siren Wail
+    // Police Siren Wail (active during police pursuit OR when player toggles stolen cruiser siren!)
+    const sirenOn = params.wantedStars > 0 || Boolean(params.playerSirenActive);
     if (this.sirenGain && this.sirenOsc) {
-      if (params.wantedStars > 0) {
-        this.sirenPhase += params.dt * (2.6 + params.wantedStars * 0.35);
-        const freq = 620 + Math.sin(this.sirenPhase) * 230;
+      if (sirenOn) {
+        const rate = params.playerSirenActive ? 4.2 : 2.6 + params.wantedStars * 0.38;
+        this.sirenPhase += params.dt * rate;
+        const freq = 640 + Math.sin(this.sirenPhase) * 245;
         this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
-        this.sirenGain.gain.setTargetAtTime(0.045, now, 0.12);
+        this.sirenGain.gain.setTargetAtTime(params.playerSirenActive ? 0.06 : 0.045, now, 0.1);
       } else {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.15);
       }
     }
 
-    // Procedural Chill Synthwave Radio Arpeggio
     if (this.radioIndex > 0) {
       this.radioTimer += params.dt;
-      const stepTime = this.radioIndex === 1 ? 0.24 : 0.18;
+      const stepTime = this.radioIndex === 1 ? 0.24 : this.radioIndex === 2 ? 0.18 : 0.2;
       if (this.radioTimer >= stepTime) {
         this.radioTimer -= stepTime;
         this.playRadioNote(this.radioStep++, this.radioIndex);
@@ -192,7 +199,10 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     const scale1 = [130.81, 155.56, 196.0, 233.08, 261.63, 196.0, 174.61, 155.56];
     const scale2 = [98.0, 98.0, 116.54, 130.81, 146.83, 116.54, 98.0, 174.61];
-    const freq = (station === 1 ? scale1 : scale2)[step % 8];
+    // Phrygian dominant Maghreb / Mediterranean synth scale (D - Eb - F# - G - A - Bb - G - F#)
+    const scale3 = [146.83, 155.56, 185.0, 196.0, 220.0, 233.08, 196.0, 185.0];
+    const scale = station === 1 ? scale1 : station === 2 ? scale2 : scale3;
+    const freq = scale[step % 8];
 
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -201,7 +211,7 @@ export class SoundEngine {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(station === 1 ? 750 : 520, now);
+    filter.frequency.setValueAtTime(station === 1 ? 750 : station === 2 ? 520 : 840, now);
 
     g.gain.setValueAtTime(0.06, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
@@ -211,6 +221,105 @@ export class SoundEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.22);
+  }
+
+  public playHorn(isPolice = false) {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (isPolice) {
+      // Authoritative SC-PD Tactical Bullhorn / Air-Horn Yelp!
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.linearRampToValueAtTime(780, now + 0.11);
+      osc.frequency.linearRampToValueAtTime(340, now + 0.24);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1600;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.27);
+      return;
+    }
+
+    // Classic Dual-Tone Automotive Chord Horn (F4 + A4)
+    for (const freq of [349.23, 440.0]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1350;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.28);
+    }
+  }
+
+  public playBackfirePop() {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.Q.value = 2.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.09);
+  }
+
+  public playPoliceRadioDispatch() {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // 2-tone police Motorola dispatch chirp + radio squelch burst
+    [1220, 1580].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      const t = now + idx * 0.075;
+      osc.frequency.setValueAtTime(freq, t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    });
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1850;
+    bp.Q.value = 3.5;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.055, now + 0.15);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.masterGain);
+    src.start(now + 0.15);
+    src.stop(now + 0.28);
   }
 
   public playFootstep(surface: 'asphalt' | 'sand' | 'water') {
@@ -247,14 +356,14 @@ export class SoundEngine {
     filter.frequency.exponentialRampToValueAtTime(220, now + 0.14);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(heavy ? 0.34 : 0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    gain.gain.setValueAtTime(heavy ? 0.36 : 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
     src.start(now);
-    src.stop(now + 0.17);
+    src.stop(now + 0.19);
   }
 
   public playCrash(intensity: number) {

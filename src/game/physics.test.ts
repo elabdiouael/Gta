@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CUSTOMS_GARAGES,
+  DELIVERABLE_VEHICLES,
   PLAYER_SPAWN,
   STUNT_RAMPS,
   generateWorldLayout,
@@ -17,6 +19,7 @@ import {
   resolveShotHitbox,
   resolveVehicleOBBCollision,
   shouldPoliceExitVehicle,
+  stepPlayerLocomotion,
   stepVehicleKinematics,
   stepVehicleRigidDrive,
   stepWantedSystem,
@@ -388,4 +391,199 @@ test('police exit patrol cars when closing in on foot or disabled, and carjackin
   assert.equal(copJack.ejectedIsPolice, true);
   assert.equal(copJack.wantedHeatDelta, 95);
 });
+
+test('8-way player locomotion decomposes strafe/backward velocity, detects 180 pivots, and enforces crouch stealth speed', () => {
+  // Aiming north (camYaw = PI) while backing up (+Z) and strafing right (+X)
+  const strafeBack = stepPlayerLocomotion({
+    vx: 2.2,
+    vz: 2.8,
+    heading: Math.PI,
+    moveX: 0.707,
+    moveZ: 0.707,
+    moveMag: 1,
+    camYaw: Math.PI,
+    sprinting: false,
+    walking: false,
+    crouching: false,
+    aiming: true,
+    inWater: false,
+    grounded: true,
+    rollTimer: 0,
+    slideTimer: 0,
+    vaultTimer: 0,
+    dt: 0.05,
+  });
+  assert.ok(strafeBack.forwardNorm < -0.1, 'Backing up while facing camera should yield negative forwardNorm');
+  assert.ok(strafeBack.strafeNorm > 0.1, 'Moving right while facing north should yield positive strafeNorm');
+
+  // High-speed 180 sprint reversal triggers pivot flag
+  const pivot = stepPlayerLocomotion({
+    vx: 0,
+    vz: 9.0,
+    heading: 0,
+    moveX: 0,
+    moveZ: -1,
+    moveMag: 1,
+    camYaw: 0,
+    sprinting: true,
+    walking: false,
+    crouching: false,
+    aiming: false,
+    inWater: false,
+    grounded: true,
+    rollTimer: 0,
+    slideTimer: 0,
+    vaultTimer: 0,
+    dt: 0.05,
+  });
+  assert.equal(pivot.pivoting, true, 'Reversing direction at high sprint speed triggers pivot plant');
+
+  // Crouch stealth speed cap
+  let crouchVx = 0;
+  let crouchVz = 0;
+  for (let i = 0; i < 30; i++) {
+    const c = stepPlayerLocomotion({
+      vx: crouchVx,
+      vz: crouchVz,
+      heading: 0,
+      moveX: 0,
+      moveZ: 1,
+      moveMag: 1,
+      camYaw: 0,
+      sprinting: false,
+      walking: false,
+      crouching: true,
+      aiming: false,
+      inWater: false,
+      grounded: true,
+      rollTimer: 0,
+      slideTimer: 0,
+      vaultTimer: 0,
+      dt: 0.05,
+    });
+    crouchVx = c.vx;
+    crouchVz = c.vz;
+  }
+  assert.ok(crouchVz > 2.0 && crouchVz < 3.0, 'Crouched stealth movement should settle around ~2.65 m/s');
+});
+
+test('upgraded humanoid poses (crouch, slide, vault, knockdown, 3-hit combo) produce valid lowered silhouettes', () => {
+  const standing = computeHumanoidPose({
+    locomotion: 'idle',
+    stridePhase: 0,
+    speedNorm: 0,
+    turnRate: 0,
+    breathTime: 0,
+    aiming: false,
+    recoil: 0,
+    meleeProgress: 0,
+    rollProgress: 0,
+    landCompression: 0,
+    verticalVelocity: 0,
+  });
+  const crouched = computeHumanoidPose({
+    locomotion: 'crouch',
+    stridePhase: 0,
+    speedNorm: 0,
+    turnRate: 0,
+    breathTime: 0,
+    aiming: true,
+    twoHandedWeapon: true,
+    recoil: 0,
+    meleeProgress: 0,
+    rollProgress: 0,
+    landCompression: 0,
+    verticalVelocity: 0,
+  });
+  const sliding = computeHumanoidPose({
+    locomotion: 'slide',
+    stridePhase: 0,
+    speedNorm: 1,
+    turnRate: 0,
+    breathTime: 0,
+    aiming: false,
+    recoil: 0,
+    meleeProgress: 0,
+    rollProgress: 0,
+    slideProgress: 0.5,
+    landCompression: 0,
+    verticalVelocity: 0,
+  });
+  const ragdoll = computeHumanoidPose({
+    locomotion: 'knockdown',
+    stridePhase: 0,
+    speedNorm: 0,
+    turnRate: 0,
+    breathTime: 0,
+    aiming: false,
+    recoil: 0,
+    meleeProgress: 0,
+    rollProgress: 0,
+    knockdownProgress: 1,
+    landCompression: 0,
+    verticalVelocity: 0,
+  });
+
+  assert.ok(crouched.pelvisY < standing.pelvisY - 0.25, 'Crouch pose must lower pelvis center of mass');
+  assert.ok(sliding.pelvisY < crouched.pelvisY, 'Power-slide drops lower than crouch');
+  assert.ok(ragdoll.pelvisY < 0.25, 'Ragdoll knockdown settles cleanly near ground level');
+});
+
+test('6-speed gearbox shifts up at high speed, roadblock holds position, and stealth crouch reduces police sight range', () => {
+  const highSpeedDrive = stepVehicleRigidDrive({
+    vx: 0,
+    vz: 58,
+    heading: 0,
+    angularVel: 0,
+    steerAngle: 0,
+    throttle: 1,
+    steerInput: 0,
+    handbrake: false,
+    nitro: false,
+    maxSpeed: 72,
+    accel: 32,
+    handling: 3.0,
+    dt: 0.05,
+  });
+  assert.ok(highSpeedDrive.gear >= 5, 'High forward velocity should shift into 5th or 6th gear');
+  assert.ok(highSpeedDrive.rpmRatio > 0.2 && highSpeedDrive.rpmRatio <= 1, 'RPM ratio stays normalized');
+
+  const roadblockCmd = computePolicePursuitSteering({
+    px: 0,
+    pz: 100,
+    pHeading: Math.PI * 0.5,
+    targetX: 0,
+    targetZ: 0,
+    targetVx: 0,
+    targetVz: 25,
+    targetHeading: 0,
+    role: 'roadblock',
+    wantedStars: 3,
+    maxSpeed: 58,
+    inVehicle: true,
+  });
+  assert.equal(roadblockCmd.braking, true, 'Distant roadblock unit holds stationary barricade');
+  assert.equal(roadblockCmd.targetSpeed, 0);
+
+  // At 55m distance, standing player is spotted (< 76m), while crouching player (0.62x = 47m) evades sight!
+  const wanted2 = addWantedHeat({ stars: 0, heat: 0, cooldownTimer: 0, spotted: false }, 95);
+  const standingCheck = stepWantedSystem(wanted2, 55, 1.0, 1.0);
+  const crouchedCheck = stepWantedSystem(wanted2, 55, 1.0, 0.62);
+  assert.equal(standingCheck.next.spotted, true);
+  assert.equal(crouchedCheck.next.spotted, false, 'Crouch stealth shrinks police detection radius');
+});
+
+test('world layout includes Moroccan Petit Taxi, SWAT Tactical G-Units, Solaris Customs bays, and Mechanic catalog', () => {
+  const layout = generateWorldLayout();
+  assert.ok(layout.vehicles.some((v) => v.brand === 'petit_taxi'), 'Fleet includes Petit Taxi Solaris');
+  assert.ok(layout.vehicles.some((v) => v.brand === 'swat_suv'), 'Fleet includes SWAT Tactical G-Unit');
+  assert.equal(CUSTOMS_GARAGES.length, 2, 'Two Solaris Customs tuning bays exist');
+  assert.ok(DELIVERABLE_VEHICLES.length >= 8, 'Mechanic Delivery catalog offers full fleet');
+
+  for (const cg of CUSTOMS_GARAGES) {
+    const driveInCheck = resolveCircleAABB(cg.x, cg.z, 2.0, layout.colliders);
+    assert.equal(driveInCheck.hit, false, `Customs bay ${cg.id} center must be clear of building colliders`);
+  }
+});
+
 

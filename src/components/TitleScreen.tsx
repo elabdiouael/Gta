@@ -28,7 +28,7 @@ export function TitleScreen({ timeOfDay, onStart, onSelectTimeOfDay }: TitleScre
       {/* Top-Left Minimal World Signature */}
       <div className="relative z-10 px-8 pt-8 sm:px-14 sm:pt-12 flex items-center justify-between">
         <div className="text-xs font-medium tracking-[0.22em] text-amber-300/90 uppercase hud-text-stroke">
-          Solaris Bay Open World · 6 Districts
+          Solaris Bay Open World · 7 Districts
         </div>
       </div>
 
@@ -135,7 +135,7 @@ export function TitleScreen({ timeOfDay, onStart, onSelectTimeOfDay }: TitleScre
       {/* Bottom Safe-Margin Single Flat Control Hint Line */}
       <footer className="relative z-10 px-8 pb-6 sm:px-14 sm:pb-8 flex items-center justify-between text-xs text-slate-200/85 hud-text-stroke">
         <div className="truncate">
-          WASD Move · Shift Sprint / Nitro · Space Jump / Drift · C Roll · E Enter Car / Chopper · F Shoot · T Time · P Pause
+          WASD 8-Way Move · Shift Sprint/Nitro · Ctrl Crouch · C Slide/Roll · Space Hood Vault/Drift · 1-4 Arsenal · H Horn/Siren · B Customs · P Mechanic
         </div>
       </footer>
     </div>

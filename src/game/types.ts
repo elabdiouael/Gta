@@ -2,9 +2,17 @@ export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type TimeOfDay = 'golden' | 'noon' | 'sunset' | 'night';
 
-export type WeaponId = 'unarmed' | 'pistol' | 'carbine';
+export type WeaponId = 'unarmed' | 'pistol' | 'carbine' | 'shotgun';
 
-export type VehicleKind = 'hypercar' | 'muscle' | 'suv' | 'sedan' | 'police' | 'helicopter';
+export type VehicleKind =
+  | 'hypercar'
+  | 'muscle'
+  | 'suv'
+  | 'sedan'
+  | 'taxi'
+  | 'police'
+  | 'swat'
+  | 'helicopter';
 
 export type VehicleBrand =
   | 'lamborghini'
@@ -13,20 +21,28 @@ export type VehicleBrand =
   | 'g63'
   | 'bugatti'
   | 'charger_police'
+  | 'swat_suv'
+  | 'petit_taxi'
   | 'sedan'
-  | 'h160_heli';
+  | 'h160_heli'
+  | 'police_heli';
 
 export type LocomotionState =
   | 'idle'
   | 'walk'
   | 'jog'
   | 'sprint'
+  | 'crouch'
+  | 'crouch_walk'
+  | 'slide'
+  | 'vault'
   | 'jump'
   | 'fall'
   | 'land'
   | 'roll'
   | 'swim'
   | 'melee'
+  | 'knockdown'
   | 'driving';
 
 export interface GraphicsSettings {
@@ -79,6 +95,14 @@ export interface StuntRampSpec {
   name: string;
 }
 
+export interface CustomsGarageSpec {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  heading: number;
+}
+
 export interface VehicleSpawnSpec {
   id: string;
   name: string;
@@ -115,8 +139,32 @@ export interface MissionDef {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'vehicle' | 'police' | 'mission' | 'helicopter' | 'ped' | 'ramp';
+  kind:
+    | 'vehicle'
+    | 'police'
+    | 'police_heli'
+    | 'swat'
+    | 'mission'
+    | 'helicopter'
+    | 'ped'
+    | 'ramp'
+    | 'customs'
+    | 'roadblock';
   heading?: number;
+  visionCone?: boolean;
+}
+
+export interface DeliverableVehicleSpec {
+  id: string;
+  name: string;
+  brand: VehicleBrand;
+  kind: VehicleKind;
+  price: number;
+  colorHex: number;
+  maxSpeed: number;
+  accel: number;
+  handling: number;
+  tag: string;
 }
 
 export interface HudSnapshot {
@@ -132,18 +180,27 @@ export interface HudSnapshot {
   wantedStars: number;
   wantedFlashing: boolean;
   wantedCooldownRatio: number;
+  policeEvading: boolean;
+  policeDispatchText: string | null;
+  bustedProgress: number;
   weapon: WeaponId;
   ammo: number;
   maxAmmo: number;
+  crouching: boolean;
+  locomotion: LocomotionState;
   inVehicle: boolean;
   vehicleName: string;
   vehicleKind: VehicleKind | null;
   speedKmh: number;
+  rpmRatio: number;
   altitudeM: number;
   gear: string;
   nitroRatio: number;
   vehicleHealth: number;
+  sirenActive: boolean;
+  headlightsHigh: boolean;
   interactPrompt: string | null;
+  customsPrompt: string | null;
   missionTitle: string | null;
   missionObjective: string | null;
   missionDistanceM: number | null;
@@ -173,11 +230,13 @@ export interface HudSnapshot {
 }
 
 export interface HumanoidPose {
+  pelvisX?: number;
   pelvisY: number;
   pelvisPitch: number;
   pelvisRoll: number;
   pelvisYaw: number;
   spinePitch: number;
+  spineRoll?: number;
   spineYaw: number;
   headYaw: number;
   headPitch: number;

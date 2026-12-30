@@ -14,22 +14,31 @@ const INITIAL_HUD: HudSnapshot = {
   maxHealth: 100,
   armor: 100,
   stamina: 100,
-  cash: 12500,
+  cash: 15000,
   wantedStars: 0,
   wantedFlashing: false,
   wantedCooldownRatio: 0,
+  policeEvading: false,
+  policeDispatchText: null,
+  bustedProgress: 0,
   weapon: 'pistol',
-  ammo: 84,
+  ammo: 96,
   maxAmmo: 120,
+  crouching: false,
+  locomotion: 'idle',
   inVehicle: false,
   vehicleName: '',
   vehicleKind: null,
   speedKmh: 0,
+  rpmRatio: 0,
   altitudeM: 0,
   gear: 'N',
   nitroRatio: 1,
   vehicleHealth: 100,
+  sirenActive: false,
+  headlightsHigh: false,
   interactPrompt: null,
+  customsPrompt: null,
   missionTitle: 'Solaris Midnight Sprint',
   missionObjective: 'Race through all 5 coastal boulevard checkpoints (1/5)',
   missionDistanceM: 116,
@@ -72,6 +81,7 @@ export default function App() {
   const engineRef = useRef<Gta7GameEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [graphicsOpen, setGraphicsOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<'gps' | 'mechanic' | 'controls'>('gps');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -107,7 +117,6 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0b0e14]">
-      {/* Dedicated isolated WebGL canvas container (never re-mounted on HUD updates) */}
       <div
         ref={mountRef}
         data-testid="game-canvas-mount"
@@ -128,7 +137,14 @@ export default function App() {
           graphicsOpen={graphicsOpen}
           onToggleGraphics={() => setGraphicsOpen((prev) => !prev)}
           onUpdateGraphics={(patch) => engineRef.current?.updateGraphics(patch)}
-          onPause={() => engineRef.current?.pauseGame()}
+          onPause={() => {
+            setModalTab('gps');
+            engineRef.current?.pauseGame();
+          }}
+          onOpenMechanic={() => {
+            setModalTab('mechanic');
+            engineRef.current?.pauseGame();
+          }}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onCycleTime={() => engineRef.current?.cycleTimeOfDay()}
           onSelectWeapon={(w) => engineRef.current?.selectWeapon(w)}
@@ -136,18 +152,22 @@ export default function App() {
           onCycleRadio={() => engineRef.current?.cycleRadio()}
           onToggleMouseAim={() => engineRef.current?.toggleMouseAimLock()}
           onSetSensitivity={(val) => engineRef.current?.setMouseSensitivity(val)}
+          onTriggerAction={(action, active) => engineRef.current?.triggerVirtualAction(action, active)}
+          onVirtualMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
         />
       )}
 
       {(hud.gameState === 'paused' || hud.gameState === 'gameover') && (
         <StatusModal
           hud={hud}
+          initialTab={modalTab}
           onResume={() => engineRef.current?.resumeGame()}
           onRespawn={() => engineRef.current?.respawnPlayer()}
           onReturnTitle={() => engineRef.current?.returnToTitle()}
           onTeleport={(districtId) => engineRef.current?.teleportToDistrict(districtId)}
           onStartMission={(idx) => engineRef.current?.startMissionByIndex(idx)}
           onSelectTimeOfDay={(tod) => engineRef.current?.setTimeOfDay(tod)}
+          onDeliverVehicle={(specId) => engineRef.current?.deliverVehicle(specId)}
         />
       )}
     </div>

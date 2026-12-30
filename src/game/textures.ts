@@ -273,11 +273,52 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   drawWeatheredStripe(494, 0, 12, ASPHALT_SZ, '#e29e21');
   drawWeatheredStripe(518, 0, 12, ASPHALT_SZ, '#e29e21');
 
-  // Dashed lane separators
+  // Dashed lane separators + Crisp Cat's-Eye Reflector Studs
   for (let y = 24; y < ASPHALT_SZ; y += 192) {
-    drawWeatheredStripe(272, y, 10, 96, 'rgba(238, 242, 247, 0.82)');
-    drawWeatheredStripe(742, y, 10, 96, 'rgba(238, 242, 247, 0.82)');
+    drawWeatheredStripe(272, y, 10, 96, 'rgba(238, 242, 247, 0.84)');
+    drawWeatheredStripe(742, y, 10, 96, 'rgba(238, 242, 247, 0.84)');
+
+    // Cat's-eye metallic road reflector studs between dashes & along center median
+    actx.fillStyle = '#fef08a';
+    actx.fillRect(509, y + 42, 6, 10);
+    actx.fillStyle = '#e2e8f0';
+    actx.fillRect(274, y + 136, 6, 9);
+    actx.fillRect(744, y + 136, 6, 9);
   }
+
+  // Recessed Cast-Iron Storm Drain Grates along outer road gutters
+  for (const gx of [30, ASPHALT_SZ - 50]) {
+    for (const gy of [210, 720]) {
+      actx.fillStyle = '#0c0f15';
+      actx.fillRect(gx, gy, 20, 44);
+      actx.fillStyle = '#384152';
+      for (let slot = 4; slot < 40; slot += 7) {
+        actx.fillRect(gx + 2, gy + slot, 16, 3);
+      }
+    }
+  }
+
+  // Subtle Weathered Thermoplastic Directional Lane Arrows (right-hand traffic flow)
+  const drawLaneArrow = (cx: number, cy: number, dirSign: 1 | -1) => {
+    actx.save();
+    actx.translate(cx, cy);
+    if (dirSign < 0) actx.rotate(Math.PI);
+    actx.fillStyle = 'rgba(226, 232, 240, 0.34)';
+    // Arrow shaft
+    actx.fillRect(-7, -18, 14, 42);
+    // Arrow head pointing toward -Y (forward along lane)
+    actx.beginPath();
+    actx.moveTo(0, -44);
+    actx.lineTo(22, -14);
+    actx.lineTo(-22, -14);
+    actx.closePath();
+    actx.fill();
+    actx.restore();
+  };
+  drawLaneArrow(168, 512, 1);
+  drawLaneArrow(392, 512, 1);
+  drawLaneArrow(632, 512, -1);
+  drawLaneArrow(856, 512, -1);
 
   // 2. Organic Multi-Octave Wet-Asphalt Puddle Roughness Map (Zero repeating polka-dots!)
   const roughCanvas = document.createElement('canvas');

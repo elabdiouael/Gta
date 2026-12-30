@@ -10,11 +10,16 @@ export interface VehicleRig {
   passengerSeat: THREE.Group;
   frontSteerPivots: THREE.Group[];
   wheels: THREE.Object3D[];
+  paintMat: THREE.MeshPhysicalMaterial;
   brakeLightMat: THREE.MeshStandardMaterial;
+  reverseLightMat: THREE.MeshStandardMaterial;
+  blinkerLeftMat?: THREE.MeshStandardMaterial;
+  blinkerRightMat?: THREE.MeshStandardMaterial;
   headlightMat: THREE.MeshStandardMaterial;
   headlightBeams: THREE.Mesh[];
   sirenRedMat?: THREE.MeshStandardMaterial;
   sirenBlueMat?: THREE.MeshStandardMaterial;
+  searchlightCone?: THREE.Mesh;
   mainRotor?: THREE.Group;
   tailRotor?: THREE.Group;
   contactShadow: THREE.Mesh;
@@ -581,6 +586,27 @@ export function createVehicleRig(
     roughness: 0.15,
   });
 
+  const reverseLightMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.14,
+  });
+
+  const blinkerLeftMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.08,
+    roughness: 0.18,
+  });
+
+  const blinkerRightMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.08,
+    roughness: 0.18,
+  });
+
   const headlightMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xf4faff,
@@ -597,9 +623,10 @@ export function createVehicleRig(
     depthWrite: false,
   });
 
-  const isHeli = brand === 'h160_heli';
-  const shadowW = isHeli ? 5.8 : 3.45;
-  const shadowL = isHeli ? 8.8 : 6.05;
+  const isHeli = brand === 'h160_heli' || brand === 'police_heli';
+  const isPoliceHeli = brand === 'police_heli';
+  const shadowW = isHeli ? 5.8 : brand === 'petit_taxi' ? 2.95 : 3.45;
+  const shadowL = isHeli ? 8.8 : brand === 'petit_taxi' ? 5.1 : 6.05;
   const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(shadowW, shadowL), shadowMat);
   contactShadow.rotation.x = -Math.PI * 0.5;
   contactShadow.position.y = 0.025;
@@ -612,13 +639,13 @@ export function createVehicleRig(
   };
 
   // =========================================================================
-  // AIRBUS H160 SOLARIS VIP HELICOPTER (Preserved sculpted VIP fuselage)
+  // AIRBUS H160 SOLARIS VIP & SC-PD AIR ONE TACTICAL HELICOPTER
   // =========================================================================
   if (isHeli) {
-    const goldAccentMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf59e0b,
+    const accentMat = new THREE.MeshPhysicalMaterial({
+      color: isPoliceHeli ? 0xf8fafc : 0xf59e0b,
       roughness: 0.2,
-      metalness: 0.82,
+      metalness: isPoliceHeli ? 0.25 : 0.82,
       clearcoat: 0.9,
     });
 
@@ -627,7 +654,7 @@ export function createVehicleRig(
       skid.rotation.x = Math.PI * 0.5;
       skid.position.set(sx, 0.07, 0.2);
       bodyGroup.add(skid);
-      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.6, 8), goldAccentMat);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.6, 8), accentMat);
       tip.rotation.x = Math.PI * 0.25;
       tip.position.set(sx, 0.24, 2.65);
       bodyGroup.add(tip);
@@ -665,7 +692,10 @@ export function createVehicleRig(
     canopy.position.z = 0.06;
     bodyGroup.add(canopy);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.16, 4.35), goldAccentMat);
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(2.24, isPoliceHeli ? 0.38 : 0.16, 4.35),
+      accentMat
+    );
     stripe.position.set(0, 1.25, 0.25);
     bodyGroup.add(stripe);
 
@@ -678,7 +708,7 @@ export function createVehicleRig(
     boom.position.set(0, 1.85, -4.2);
     bodyGroup.add(boom);
 
-    const shroud = setShadows(new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.14, 10, 24), goldAccentMat));
+    const shroud = setShadows(new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.14, 10, 24), accentMat));
     shroud.rotation.y = Math.PI * 0.5;
     shroud.position.set(0, 2.1, -6.55);
     bodyGroup.add(shroud);
@@ -688,10 +718,43 @@ export function createVehicleRig(
     finTop.rotation.x = -0.3;
     bodyGroup.add(finTop);
 
-    const searchlight = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.22, 12), headlightMat);
+    const searchlight = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.26, 12), headlightMat);
     searchlight.rotation.x = Math.PI * 0.5;
-    searchlight.position.set(0, 0.96, 3.42);
+    searchlight.position.set(0, 0.92, 3.38);
     bodyGroup.add(searchlight);
+
+    let heliSirenRed: THREE.MeshStandardMaterial | undefined;
+    let heliSirenBlue: THREE.MeshStandardMaterial | undefined;
+    let searchlightCone: THREE.Mesh | undefined;
+
+    if (isPoliceHeli) {
+      heliSirenRed = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 2.8,
+        roughness: 0.12,
+      });
+      heliSirenBlue = new THREE.MeshStandardMaterial({
+        color: 0x3b82f6,
+        emissive: 0x3b82f6,
+        emissiveIntensity: 2.8,
+        roughness: 0.12,
+      });
+      const podR = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), heliSirenRed);
+      podR.position.set(-0.78, 0.75, 0.6);
+      const podB = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), heliSirenBlue);
+      podB.position.set(0.78, 0.75, 0.6);
+      bodyGroup.add(podR, podB);
+
+      // Sweeping 40m Volumetric Downward Tactical Searchlight Cone!
+      const coneGeo = new THREE.ConeGeometry(7.2, 42, 18, 1, true);
+      coneGeo.translate(0, -21, 0); // Apex at origin (0,0,0), wide base 42m below!
+      const coneMat = createVolumetricBeamMaterial(0xe0f2fe, 0.22);
+      searchlightCone = new THREE.Mesh(coneGeo, coneMat);
+      searchlightCone.position.set(0, 0.88, 3.25);
+      searchlightCone.rotation.x = 0.22;
+      bodyGroup.add(searchlightCone);
+    }
 
     const mainRotor = new THREE.Group();
     mainRotor.position.set(0, 3.22, 0.15);
@@ -728,9 +791,16 @@ export function createVehicleRig(
       passengerSeat,
       frontSteerPivots: [],
       wheels: [],
+      paintMat,
       brakeLightMat,
+      reverseLightMat,
+      blinkerLeftMat,
+      blinkerRightMat,
       headlightMat,
       headlightBeams,
+      sirenRedMat: heliSirenRed,
+      sirenBlueMat: heliSirenBlue,
+      searchlightCone,
       mainRotor,
       tailRotor,
       contactShadow,
@@ -875,16 +945,21 @@ export function createVehicleRig(
       { z: 1.05, wBot: 0.71, wLow: 0.69, wMid: 0.65, wShoulder: 0.57, wHood: 0.42, yBot: 0.78, yLow: 0.86, yMid: 0.95, yShoulder: 1.03, yHood: 1.07, yCenter: 1.08 },
       { z: 1.48, wBot: 0.64, wLow: 0.62, wMid: 0.58, wShoulder: 0.49, wHood: 0.34, yBot: 0.76, yLow: 0.79, yMid: 0.82, yShoulder: 0.85, yHood: 0.86, yCenter: 0.87 },
     ];
-  } else if (brand === 'g63') {
-    // MERCEDES-AMG G63 — Chamfered luxury off-road body with sculpted hood power-dome & upright greenhouse!
-    bodyW = 2.16;
-    bodyL = 4.86;
-    axleFrontZ = 1.46;
-    axleRearZ = -1.44;
-    wheelR = 0.45;
-    wheelW = 0.35;
+  } else if (brand === 'g63' || brand === 'swat_suv') {
+    // MERCEDES-AMG G63 / SC-PD SWAT ARMORED TACTICAL G-UNIT!
+    const isSwat = brand === 'swat_suv';
+    bodyW = isSwat ? 2.24 : 2.16;
+    bodyL = isSwat ? 4.98 : 4.86;
+    axleFrontZ = isSwat ? 1.5 : 1.46;
+    axleRearZ = isSwat ? -1.48 : -1.44;
+    wheelR = isSwat ? 0.465 : 0.45;
+    wheelW = isSwat ? 0.37 : 0.35;
     rimColor = 0x161920;
-    caliperColor = 0xdc2626;
+    caliperColor = isSwat ? 0x3b82f6 : 0xdc2626;
+    if (isSwat) {
+      paintMat.roughness = 0.36;
+      paintMat.clearcoat = 0.45;
+    }
 
     bodyStations = [
       { z: -2.4, wBot: 0.96, wLow: 1.02, wMid: 1.04, wShoulder: 1.01, wHood: 0.9, yBot: 0.34, yLow: 0.55, yMid: 0.9, yShoulder: 1.26, yHood: 1.32, yCenter: 1.33 },
@@ -900,6 +975,32 @@ export function createVehicleRig(
       { z: -0.6, wBot: 0.94, wLow: 0.93, wMid: 0.91, wShoulder: 0.88, wHood: 0.8, yBot: 1.28, yLow: 1.45, yMid: 1.68, yShoulder: 1.92, yHood: 1.98, yCenter: 2.0 },
       { z: 0.72, wBot: 0.94, wLow: 0.93, wMid: 0.91, wShoulder: 0.88, wHood: 0.8, yBot: 1.28, yLow: 1.45, yMid: 1.68, yShoulder: 1.91, yHood: 1.97, yCenter: 1.99 },
       { z: 1.08, wBot: 0.92, wLow: 0.9, wMid: 0.87, wShoulder: 0.82, wHood: 0.74, yBot: 1.26, yLow: 1.32, yMid: 1.38, yShoulder: 1.42, yHood: 1.44, yCenter: 1.45 },
+    ];
+  } else if (brand === 'petit_taxi') {
+    // PETIT TAXI SOLARIS (MOROCCAN CRIMSON CITY HATCHBACK ICON!) — Compact nimble 4-door hatchback!
+    bodyW = 1.88;
+    bodyL = 4.04;
+    axleFrontZ = 1.24;
+    axleRearZ = -1.24;
+    wheelR = 0.33;
+    wheelW = 0.25;
+    rimColor = 0xe2e8f0;
+    caliperColor = 0xf59e0b;
+
+    bodyStations = [
+      { z: -2.0, wBot: 0.78, wLow: 0.86, wMid: 0.9, wShoulder: 0.86, wHood: 0.72, yBot: 0.22, yLow: 0.4, yMid: 0.68, yShoulder: 0.94, yHood: 0.98, yCenter: 0.99 },
+      { z: -1.42, wBot: 0.84, wLow: 0.91, wMid: 0.95, wShoulder: 0.91, wHood: 0.76, yBot: 0.19, yLow: 0.39, yMid: 0.7, yShoulder: 0.96, yHood: 1.0, yCenter: 1.0 },
+      { z: 0.15, wBot: 0.84, wLow: 0.9, wMid: 0.93, wShoulder: 0.9, wHood: 0.75, yBot: 0.19, yLow: 0.39, yMid: 0.69, yShoulder: 0.94, yHood: 0.97, yCenter: 0.97 },
+      { z: 1.08, wBot: 0.84, wLow: 0.91, wMid: 0.94, wShoulder: 0.9, wHood: 0.74, yBot: 0.2, yLow: 0.39, yMid: 0.67, yShoulder: 0.9, yHood: 0.93, yCenter: 0.94 },
+      { z: 1.72, wBot: 0.78, wLow: 0.84, wMid: 0.86, wShoulder: 0.81, wHood: 0.64, yBot: 0.21, yLow: 0.36, yMid: 0.58, yShoulder: 0.78, yHood: 0.81, yCenter: 0.82 },
+      { z: 2.02, wBot: 0.66, wLow: 0.72, wMid: 0.72, wShoulder: 0.65, wHood: 0.48, yBot: 0.23, yLow: 0.34, yMid: 0.5, yShoulder: 0.64, yHood: 0.66, yCenter: 0.67 },
+    ];
+
+    glassStations = [
+      { z: -1.82, wBot: 0.74, wLow: 0.72, wMid: 0.68, wShoulder: 0.62, wHood: 0.52, yBot: 0.94, yLow: 1.08, yMid: 1.24, yShoulder: 1.4, yHood: 1.45, yCenter: 1.46 },
+      { z: -0.95, wBot: 0.78, wLow: 0.76, wMid: 0.72, wShoulder: 0.66, wHood: 0.56, yBot: 0.95, yLow: 1.1, yMid: 1.28, yShoulder: 1.45, yHood: 1.5, yCenter: 1.52 },
+      { z: 0.22, wBot: 0.78, wLow: 0.76, wMid: 0.72, wShoulder: 0.66, wHood: 0.56, yBot: 0.93, yLow: 1.09, yMid: 1.27, yShoulder: 1.44, yHood: 1.49, yCenter: 1.51 },
+      { z: 0.96, wBot: 0.73, wLow: 0.71, wMid: 0.67, wShoulder: 0.6, wHood: 0.48, yBot: 0.89, yLow: 0.94, yMid: 0.99, yShoulder: 1.03, yHood: 1.05, yCenter: 1.06 },
     ];
   } else {
     // DODGE CHARGER SC-PD / EXECUTIVE MUSCLE SEDAN — Sculpted fastback 4-door with muscular rear haunches!
@@ -932,7 +1033,7 @@ export function createVehicleRig(
     ];
   }
 
-  // 1. Build Primary Blender-Lofted Sculpted Metallic Clearcoat Body (flush rear cap so grilles/exhausts sit clean!)
+  // 1. Build Primary Blender-Lofted Sculpted Metallic Clearcoat Body
   const bodyGeo = buildLoftedSurface(bodyStations, 3, 0.0, 0.05);
   const bodyMesh = setShadows(new THREE.Mesh(bodyGeo, paintMat));
   bodyGroup.add(bodyMesh);
@@ -942,7 +1043,11 @@ export function createVehicleRig(
   const glassMesh = new THREE.Mesh(glassGeo, sharedGlassMat!);
   bodyGroup.add(glassMesh);
 
-  // 3. Sculpted Painted Roof Cap over the Glass Greenhouse (gives authentic A/C pillar framing!)
+  // 3. Sculpted Painted Roof Cap over the Glass Greenhouse (Petit Taxi gets classic crisp white roof!)
+  const taxiRoofMat =
+    brand === 'petit_taxi'
+      ? new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.2, clearcoat: 1.0 })
+      : null;
   const roofStations = glassStations.slice(1, Math.max(2, glassStations.length - 1)).map((st) => ({
     ...st,
     wBot: st.wShoulder * 0.98,
@@ -958,39 +1063,39 @@ export function createVehicleRig(
     yCenter: st.yCenter + 0.026,
   }));
   if (roofStations.length >= 2) {
-    const roofCap = setShadows(
-      new THREE.Mesh(buildLoftedSurface(roofStations, 2, 0.01, 0.01), brand === 'lamborghini' ? carbonMat : paintMat)
-    );
+    const roofMatChoice =
+      brand === 'lamborghini' ? carbonMat : brand === 'petit_taxi' ? taxiRoofMat! : paintMat;
+    const roofCap = setShadows(new THREE.Mesh(buildLoftedSurface(roofStations, 2, 0.01, 0.01), roofMatChoice));
     bodyGroup.add(roofCap);
   }
 
-  // 4. Visible 3D Interior Cockpit (Bucket Seats, Dashboard, Steering Wheel tucked cleanly below roof!)
-  const isSuv = brand === 'g63';
-  const isSedan = brand === 'charger_police' || brand === 'sedan';
-  const cockpitZ = isSuv ? -0.15 : isSedan ? -0.18 : -0.08;
-  const cockpitFloorY = isSuv ? 1.12 : isSedan ? 0.68 : 0.44;
-  const cockpitW = isSuv ? 1.48 : 1.18;
+  // 4. Visible 3D Interior Cockpit
+  const isSuv = brand === 'g63' || brand === 'swat_suv';
+  const isTaxi = brand === 'petit_taxi';
+  const isSedan = brand === 'charger_police' || brand === 'sedan' || isTaxi;
+  const cockpitZ = isSuv ? -0.15 : isTaxi ? -0.1 : isSedan ? -0.18 : -0.08;
+  const cockpitFloorY = isSuv ? 1.12 : isSedan ? 0.66 : 0.44;
+  const cockpitW = isSuv ? 1.48 : isTaxi ? 1.08 : 1.18;
   addCockpitInterior(
     bodyGroup,
     cockpitZ,
     cockpitFloorY,
     cockpitW,
     caliperColor,
-    isSuv ? 1.05 : isSedan ? 0.95 : 0.84
+    isSuv ? 1.05 : isSedan ? 0.92 : 0.84
   );
 
-  // Position seated driver & passenger anchors cleanly inside the cockpit seats (head below roofline!)
   const seatOffsetX = cockpitW * 0.24;
-  const driverSeatY = isSuv ? 1.12 : isSedan ? 0.64 : 0.38;
+  const driverSeatY = isSuv ? 1.12 : isSedan ? 0.62 : 0.38;
   driverSeat.position.set(seatOffsetX, driverSeatY, cockpitZ - 0.04);
   passengerSeat.position.set(-seatOffsetX, driverSeatY, cockpitZ - 0.04);
 
   // 5. Recessed Dark Wheel Wells + Sculpted Fender Eyebrow Flares
   const trackX = bodyW * 0.5 - 0.08;
-  addWheelArchFlares(bodyGroup, trackX, axleFrontZ, axleRearZ, wheelR, brand === 'g63' ? carbonMat : paintMat);
+  addWheelArchFlares(bodyGroup, trackX, axleFrontZ, axleRearZ, wheelR, isSuv ? carbonMat : paintMat);
 
   // 6. Aerodynamic Carbon Underbody Sill Skirts + Multi-Fin Rear Diffuser (on performance models)
-  if (!isSuv) {
+  if (!isSuv && !isTaxi) {
     const skirtL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, axleFrontZ - axleRearZ - 0.76), carbonMat);
     skirtL.position.set(bodyW * 0.48, 0.16, 0.02);
     const skirtR = skirtL.clone();
@@ -1271,23 +1376,67 @@ export function createVehicleRig(
     bodyGroup.add(rearCavity, tailBlade);
 
     addMirrorsAndPlate(bodyGroup, 0.98, 0.98, 0.66, 0.44, -2.48, paintMat, carbonMat, textures.licensePlateMap);
-  } else if (brand === 'g63') {
-    // MERCEDES-AMG G63 — Panamericana Vertical Chrome Grille, Halo LEDs, Side-Exit AMG Exhausts, Spare Tire!
+  } else if (brand === 'g63' || brand === 'swat_suv') {
+    // MERCEDES-AMG G63 / SC-PD SWAT ARMORED TACTICAL G-UNIT!
+    const isSwat = brand === 'swat_suv';
     const grilleBg = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.44, 0.1), sharedDarkTrimMat!);
     grilleBg.position.set(0, 0.92, 2.43);
     bodyGroup.add(grilleBg);
     for (let s = -4; s <= 4; s++) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.38, 0.12), sharedChromeMat!);
+      const slat = new THREE.Mesh(
+        new THREE.BoxGeometry(0.032, 0.38, 0.12),
+        isSwat ? carbonMat : sharedChromeMat!
+      );
       slat.position.set(s * 0.12, 0.92, 2.44);
       bodyGroup.add(slat);
     }
-    // Front steel bumper + skid plate
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.24, 0.22), carbonMat);
-    bumper.position.set(0, 0.46, 2.42);
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.28, 0.24), carbonMat);
+    bumper.position.set(0, 0.46, 2.44);
     bodyGroup.add(bumper);
 
+    if (isSwat) {
+      // Heavy Armored Battering-Ram Tactical Bullbar + White Tactical Flank Armor Plates + Roof Strobe Bar!
+      const ramPlate = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.62, 0.22), carbonMat);
+      ramPlate.position.set(0, 0.72, 2.58);
+      const ramTop = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.12, 0.18), sharedTitaniumMat!);
+      ramTop.position.set(0, 1.06, 2.56);
+      bodyGroup.add(ramPlate, ramTop);
+
+      const swatWhiteMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf1f5f9,
+        roughness: 0.25,
+        metalness: 0.2,
+      });
+      const flankBand = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.02, 0.44, 2.05), swatWhiteMat);
+      flankBand.position.set(0, 0.94, -0.1);
+      bodyGroup.add(flankBand);
+
+      sirenRedMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.7,
+        roughness: 0.12,
+      });
+      sirenBlueMat = new THREE.MeshStandardMaterial({
+        color: 0x3b82f6,
+        emissive: 0x3b82f6,
+        emissiveIntensity: 0.7,
+        roughness: 0.12,
+      });
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.07, 0.28), carbonMat);
+      barBase.position.set(0, 2.03, 0.35);
+      const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.15, 0.26), sirenRedMat);
+      redPod.position.set(-0.36, 2.11, 0.35);
+      const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.15, 0.26), sirenBlueMat);
+      bluePod.position.set(0.36, 2.11, 0.35);
+      bodyGroup.add(barBase, redPod, bluePod);
+    } else {
+      const roofBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.085, 0.14), headlightMat);
+      roofBar.position.set(0, 2.03, 0.68);
+      bodyGroup.add(roofBar);
+    }
+
     for (const side of [-1, 1]) {
-      // Iconic Round Halo LED Headlights inside recessed buckets
       const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.08, 18), sharedDarkTrimMat!);
       bucket.rotation.x = Math.PI * 0.5;
       bucket.position.set(side * 0.76, 0.92, 2.42);
@@ -1295,16 +1444,13 @@ export function createVehicleRig(
       halo.position.set(side * 0.76, 0.92, 2.46);
       bodyGroup.add(bucket, halo);
 
-      // Iconic Hood-Corner Amber Turn Signal Pods
-      const blink = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.16), new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.2,
-      }));
+      const blink = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.08, 0.16),
+        side > 0 ? blinkerLeftMat : blinkerRightMat
+      );
       blink.position.set(side * 0.86, 1.32, 2.02);
       bodyGroup.add(blink);
 
-      // Iconic Side-Exit Dual AMG Chrome Exhausts beneath doors!
       for (const ez of [-0.4, -0.68]) {
         const sidePipe = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.34, 12), sharedChromeMat!);
         sidePipe.rotation.z = Math.PI * 0.5;
@@ -1312,13 +1458,11 @@ export function createVehicleRig(
         bodyGroup.add(sidePipe);
       }
 
-      // Rear LED Taillights
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.08), brakeLightMat);
       tl.position.set(side * 0.74, 0.92, -2.44);
       bodyGroup.add(tl);
     }
 
-    // Rear-Mounted G-Class Hard-Shell Spare Tire + Stainless Chrome Ring
     const spareTire = setShadows(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 22), paintMat));
     spareTire.rotation.x = Math.PI * 0.5;
     spareTire.position.set(0, 1.15, -2.54);
@@ -1326,12 +1470,48 @@ export function createVehicleRig(
     spareRing.position.set(0, 1.15, -2.54);
     bodyGroup.add(spareTire, spareRing);
 
-    // Roof Carbon Expedition Bar + LED Floodlight
-    const roofBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.085, 0.14), headlightMat);
-    roofBar.position.set(0, 2.03, 0.68);
-    bodyGroup.add(roofBar);
-
     addMirrorsAndPlate(bodyGroup, 1.02, 1.38, 0.85, 0.6, -2.46, paintMat, carbonMat, textures.licensePlateMap);
+  } else if (brand === 'petit_taxi') {
+    // PETIT TAXI SOLARIS (MOROCCAN CITY CAB!) — Glowing "TAXI" Roof Lightbox, Chrome Grille & Round Headlights!
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.22, 0.09), sharedDarkTrimMat!);
+    grille.position.set(0, 0.54, 2.02);
+    const chromeStrip = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.045, 0.11), sharedChromeMat!);
+    chromeStrip.position.set(0, 0.56, 2.03);
+    bodyGroup.add(grille, chromeStrip);
+
+    // Illuminated Cream-Amber "PETIT TAXI" Roof Sign Lightbox!
+    const signBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.26), sharedDarkTrimMat!);
+    signBase.position.set(0, 1.54, 0.12);
+    const signGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 2.1,
+      roughness: 0.2,
+    });
+    const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.17, 0.2), signGlowMat);
+    signBox.position.set(0, 1.64, 0.12);
+    bodyGroup.add(signBase, signBox);
+
+    for (const side of [-1, 1]) {
+      const hlRim = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.07, 16), sharedChromeMat!);
+      hlRim.rotation.x = Math.PI * 0.5;
+      hlRim.position.set(side * 0.58, 0.58, 1.98);
+      const hlLens = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.08, 14), headlightMat);
+      hlLens.rotation.x = Math.PI * 0.5;
+      hlLens.position.set(side * 0.58, 0.58, 2.0);
+      bodyGroup.add(hlRim, hlLens);
+
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.08), brakeLightMat);
+      tl.position.set(side * 0.68, 0.82, -2.02);
+      bodyGroup.add(tl);
+    }
+
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.2, 10), sharedChromeMat!);
+    exhaust.rotation.x = Math.PI * 0.5;
+    exhaust.position.set(-0.52, 0.26, -2.03);
+    bodyGroup.add(exhaust);
+
+    addMirrorsAndPlate(bodyGroup, 0.86, 1.02, 0.58, 0.48, -2.04, paintMat, carbonMat, textures.licensePlateMap);
   } else {
     // DODGE CHARGER SC-PD / EXECUTIVE MUSCLE SEDAN
     const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.22, 0.1), sharedDarkTrimMat!);
@@ -1370,7 +1550,6 @@ export function createVehicleRig(
       doorBand.position.set(0, 0.66, -0.04);
       bodyGroup.add(doorBand);
 
-      // Heavy-duty Interceptor Ramming Push-Bar
       const pushBar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.44, 0.24), carbonMat);
       pushBar.position.set(0, 0.54, 2.54);
       bodyGroup.add(pushBar);
@@ -1397,18 +1576,33 @@ export function createVehicleRig(
     }
   }
 
-  // Subtle Forward Volumetric Headlight Cones (apex at lens, widening smoothly forward to +Z!)
-  if (brand !== 'sedan') {
-    const beamGeo = new THREE.ConeGeometry(0.82, 6.8, 14, 1, true);
-    beamGeo.rotateX(Math.PI * 0.5);
-    beamGeo.translate(0, 0, 3.4);
-    for (const side of [-1, 1]) {
-      const beam = new THREE.Mesh(beamGeo, sharedBeamMat!);
-      beam.position.set(side * 0.66, isSuv ? 0.92 : 0.52, bodyL * 0.5);
-      beam.rotation.x = 0.06;
-      bodyGroup.add(beam);
-      headlightBeams.push(beam);
-    }
+  // Universal White Reverse Backup Lamps & Corner Amber Turn-Signal Blinkers across ALL Ground Vehicles!
+  const rearZ = -bodyL * 0.5 - 0.01;
+  const frontZ = bodyL * 0.5 - 0.08;
+  const lampY = isSuv ? 0.82 : 0.66;
+  for (const side of [-1, 1]) {
+    const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.05), reverseLightMat);
+    revLamp.position.set(side * (bodyW * 0.26), lampY, rearZ);
+    bodyGroup.add(revLamp);
+
+    const bMat = side > 0 ? blinkerLeftMat : blinkerRightMat;
+    const rearBlink = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.048, 0.05), bMat);
+    rearBlink.position.set(side * (bodyW * 0.41), lampY + 0.05, rearZ + 0.02);
+    const frontBlink = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.045, 0.06), bMat);
+    frontBlink.position.set(side * (bodyW * 0.38), isSuv ? 0.84 : 0.5, frontZ);
+    bodyGroup.add(rearBlink, frontBlink);
+  }
+
+  // Forward Volumetric Headlight Cones across ALL Cars (scaled dynamically by high-beam toggle!)
+  const beamGeo = new THREE.ConeGeometry(0.82, 7.2, 14, 1, true);
+  beamGeo.rotateX(Math.PI * 0.5);
+  beamGeo.translate(0, 0, 3.6);
+  for (const side of [-1, 1]) {
+    const beam = new THREE.Mesh(beamGeo, sharedBeamMat!);
+    beam.position.set(side * (isTaxi ? 0.58 : 0.66), isSuv ? 0.92 : 0.54, bodyL * 0.5);
+    beam.rotation.x = 0.06;
+    bodyGroup.add(beam);
+    headlightBeams.push(beam);
   }
 
   // 8. 4 Articulated Deep-Dish Concave Forged Wheels + Rounded Michelin Tires + Curved Brembo Calipers
@@ -1450,7 +1644,11 @@ export function createVehicleRig(
     passengerSeat,
     frontSteerPivots,
     wheels,
+    paintMat,
     brakeLightMat,
+    reverseLightMat,
+    blinkerLeftMat,
+    blinkerRightMat,
     headlightMat,
     headlightBeams,
     sirenRedMat,

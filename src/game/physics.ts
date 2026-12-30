@@ -27,7 +27,7 @@ export function resolveCircleAABB(
 
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
-    if (currentY > c.maxY + 0.5) continue; // Flying over building!
+    if (currentY > c.maxY + 0.5) continue; // Flying or vaulting over obstacle!
 
     const closestX = Math.max(c.minX, Math.min(outX, c.maxX));
     const closestZ = Math.max(c.minZ, Math.min(outZ, c.maxZ));
@@ -47,7 +47,6 @@ export function resolveCircleAABB(
         nz = dz / dist;
         overlap = radius - dist;
       } else {
-        // Center is inside AABB: push out along nearest face
         const dLeft = Math.abs(outX - c.minX);
         const dRight = Math.abs(c.maxX - outX);
         const dTop = Math.abs(outZ - c.minZ);
@@ -79,6 +78,155 @@ export function resolveCircleAABB(
   }
 
   return { x: outX, z: outZ, hit, normalX, normalZ, impactSpeed: maxImpact };
+}
+
+export interface PlayerLocomotionInput {
+  vx: number;
+  vz: number;
+  heading: number;
+  moveX: number;
+  moveZ: number;
+  moveMag: number;
+  camYaw: number;
+  sprinting: boolean;
+  walking: boolean;
+  crouching: boolean;
+  aiming: boolean;
+  inWater: boolean;
+  grounded: boolean;
+  rollTimer: number;
+  slideTimer: number;
+  vaultTimer: number;
+  dt: number;
+}
+
+export interface PlayerLocomotionOutput {
+  vx: number;
+  vz: number;
+  heading: number;
+  turnRate: number;
+  forwardNorm: number; // -1..1 in character local facing space
+  strafeNorm: number; // -1..1 in character local right space
+  accelLean: number; // -1..1 forward acceleration vs braking plant lean
+  horizSpeed: number;
+  pivoting: boolean;
+}
+
+/**
+ * Next-Gen GTA On-Foot Character Locomotion Solver:
+ * - Asymmetric responsive acceleration vs high-traction foot-plant braking
+ * - 180-degree high-speed sprint pivot detection & momentum transfer
+ * - True 8-way local velocity decomposition (forward/backward/left-strafe/right-strafe)
+ *   for zero-moonwalk aiming & mouse-locked combat footwork
+ * - Crouch stealth gait, high-speed tactical slide, dodge roll & car-hood parkour vaulting
+ */
+export function stepPlayerLocomotion(input: PlayerLocomotionInput): PlayerLocomotionOutput {
+  const { dt } = input;
+  const prevSpeed = Math.hypot(input.vx, input.vz);
+
+  let targetSpeed = 0;
+  let dirX = input.moveX;
+  let dirZ = input.moveZ;
+
+  if (input.vaultTimer > 0) {
+    targetSpeed = 7.4;
+    dirX = Math.sin(input.heading);
+    dirZ = Math.cos(input.heading);
+  } else if (input.slideTimer > 0) {
+    // High-speed decaying tactical asphalt slide
+    const slideFactor = Math.max(0.35, Math.min(1, input.slideTimer / 0.55));
+    targetSpeed = 10.8 * slideFactor;
+    dirX = Math.sin(input.heading);
+    dirZ = Math.cos(input.heading);
+  } else if (input.rollTimer > 0) {
+    targetSpeed = 9.2;
+    dirX = Math.sin(input.heading);
+    dirZ = Math.cos(input.heading);
+  } else if (input.moveMag > 0.01) {
+    if (input.inWater) targetSpeed = 3.9;
+    else if (input.crouching) targetSpeed = input.aiming ? 2.15 : 2.65;
+    else if (input.aiming) targetSpeed = input.sprinting ? 5.2 : 3.45;
+    else if (input.sprinting) targetSpeed = 10.2;
+    else if (input.walking) targetSpeed = 2.65;
+    else targetSpeed = 6.0;
+  }
+
+  // Detect sharp 180-degree sprint reversal pivot
+  let pivoting = false;
+  if (
+    input.grounded &&
+    !input.aiming &&
+    input.moveMag > 0.2 &&
+    prevSpeed > 5.2 &&
+    input.rollTimer <= 0 &&
+    input.slideTimer <= 0
+  ) {
+    const dot = (input.vx * dirX + input.vz * dirZ) / Math.max(prevSpeed, 0.001);
+    if (dot < -0.55) {
+      pivoting = true;
+    }
+  }
+
+  // Asymmetric responsive ground acceleration vs crisp stop-plant deceleration
+  const isAccelerating = targetSpeed > prevSpeed - 0.2 && input.moveMag > 0.05;
+  const accelK = !input.grounded
+    ? 4.2
+    : input.slideTimer > 0
+    ? 7.5
+    : pivoting
+    ? 17.5
+    : isAccelerating
+    ? 15.5
+    : 19.0;
+
+  const dampAlpha = 1 - Math.exp(-accelK * dt);
+  const vx = input.vx + (dirX * targetSpeed - input.vx) * dampAlpha;
+  const vz = input.vz + (dirZ * targetSpeed - input.vz) * dampAlpha;
+  const horizSpeed = Math.hypot(vx, vz);
+
+  // Compute heading & angular turn rate
+  let desiredHeading = input.heading;
+  if (input.aiming && input.rollTimer <= 0 && input.slideTimer <= 0 && input.vaultTimer <= 0) {
+    desiredHeading = input.camYaw;
+  } else if (input.moveMag > 0.05 && input.rollTimer <= 0 && input.slideTimer <= 0 && input.vaultTimer <= 0) {
+    desiredHeading = Math.atan2(dirX, dirZ);
+  }
+
+  let diff = desiredHeading - input.heading;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+
+  const turnSpeedK = input.aiming ? 22 : pivoting ? 18 : 14.5;
+  const rotStep = diff * (1 - Math.exp(-turnSpeedK * dt));
+  const heading = input.heading + rotStep;
+  const turnRate = rotStep / Math.max(dt, 0.001);
+
+  // Decompose world velocity into character local basis: Forward (sinH, cosH) & Right (-cosH, sinH)
+  const fwdBasisX = Math.sin(heading);
+  const fwdBasisZ = Math.cos(heading);
+  const rightBasisX = -Math.cos(heading);
+  const rightBasisZ = Math.sin(heading);
+
+  const localFwd = vx * fwdBasisX + vz * fwdBasisZ;
+  const localRight = vx * rightBasisX + vz * rightBasisZ;
+
+  const forwardNorm = Math.max(-1, Math.min(1, localFwd / 10.2));
+  const strafeNorm = Math.max(-1, Math.min(1, localRight / 5.5));
+
+  const rawAccel = (horizSpeed - prevSpeed) / Math.max(dt, 0.001);
+  const accelLean = Math.max(-1, Math.min(1, rawAccel / 24));
+
+  return {
+    vx,
+    vz,
+    heading,
+    turnRate,
+    forwardNorm,
+    strafeNorm,
+    accelLean,
+    horizSpeed,
+    pivoting,
+  };
 }
 
 export interface VehicleKinematicsInput {
@@ -119,14 +267,11 @@ export function stepVehicleKinematics(input: VehicleKinematicsInput): VehicleKin
     speed += input.throttle * effectiveAccel * accelFactor * dt;
   } else if (input.throttle < -0.01) {
     if (speed > 1.5) {
-      // Strong braking
       speed -= effectiveAccel * 1.85 * dt;
     } else {
-      // Reverse
       speed += input.throttle * effectiveAccel * 0.65 * dt;
     }
   } else {
-    // Natural rolling resistance
     const drag = Math.sign(speed) * Math.min(Math.abs(speed), (4.5 + Math.abs(speed) * 0.25) * dt);
     speed -= drag;
   }
@@ -138,12 +283,10 @@ export function stepVehicleKinematics(input: VehicleKinematicsInput): VehicleKin
 
   speed = Math.max(-maxSpeed * 0.35, Math.min(effectiveMax, speed));
 
-  // Smooth steering wheel angle
   const targetSteer = input.steerInput * 0.52;
   const steerLerp = 1 - Math.exp(-10 * dt);
   const steerAngle = input.steerAngle + (targetSteer - input.steerAngle) * steerLerp;
 
-  // Speed-sensitive yaw rate
   const absSpeed = Math.abs(speed);
   const speedTurnScale = Math.min(1, absSpeed / 6.5) * (1 / (1 + absSpeed * 0.016));
   const driftMultiplier = input.handbrake && absSpeed > 8 ? 1.55 : 1.0;
@@ -161,7 +304,6 @@ export function stepVehicleKinematics(input: VehicleKinematicsInput): VehicleKin
   const vx = forwardX * speed;
   const vz = forwardZ * speed;
 
-  // Realistic suspension pitch (squat under accel, dive under brake) and roll (lean in corners)
   const longAccel = (speed - prevSpeed) / Math.max(dt, 0.001);
   const bodyPitch = Math.max(-0.085, Math.min(0.085, -longAccel * 0.0028));
   const lateralG = steerAngle * Math.min(absSpeed, 45) * 0.0085 * reverseSign;
@@ -193,7 +335,7 @@ export interface VehicleBodyState {
 
 export interface VehicleCollisionResult {
   hit: boolean;
-  normalX: number; // Points from B toward A
+  normalX: number;
   normalZ: number;
   penetration: number;
   impactSpeed: number;
@@ -206,7 +348,6 @@ export interface VehicleCollisionResult {
 function getOBBCorners(b: VehicleBodyState): Array<{ x: number; z: number }> {
   const sinH = Math.sin(b.heading);
   const cosH = Math.cos(b.heading);
-  // Forward vector = (sinH, cosH), Right vector = (cosH, -sinH)
   const fx = sinH * b.halfL;
   const fz = cosH * b.halfL;
   const rx = cosH * b.halfW;
@@ -230,16 +371,10 @@ function projectCorners(corners: Array<{ x: number; z: number }>, ax: number, az
   return [min, max];
 }
 
-/**
- * Exact 2D Oriented Bounding Box (SAT) Vehicle-to-Vehicle Rigid-Body Crash Solver.
- * Prevents any bumper/trunk clipping, computes realistic mass-weighted impulse rebound,
- * Coulomb side-scrape friction, and off-center rotational torque (PIT maneuvers & T-bone spinouts!).
- */
 export function resolveVehicleOBBCollision(
   a: VehicleBodyState,
   b: VehicleBodyState
 ): VehicleCollisionResult {
-  // Fast broad-phase circle reject
   const maxR = Math.hypot(a.halfW, a.halfL) + Math.hypot(b.halfW, b.halfL) + 0.1;
   const dxCenter = a.x - b.x;
   const dzCenter = a.z - b.z;
@@ -277,7 +412,6 @@ export function resolveVehicleOBBCollision(
     }
   }
 
-  // Ensure normal points strictly from B toward A
   if (dxCenter * bestNx + dzCenter * bestNz < 0) {
     bestNx = -bestNx;
     bestNz = -bestNz;
@@ -287,16 +421,12 @@ export function resolveVehicleOBBCollision(
   const invMassB = 1 / Math.max(200, b.mass);
   const invMassSum = invMassA + invMassB;
 
-  // 1. Positional Separation (100% resolves overlap + tiny 0.02m buffer so cars NEVER ghost inside each other!)
   const sep = minOverlap + 0.02;
   a.x += bestNx * sep * (invMassA / invMassSum);
   a.z += bestNz * sep * (invMassA / invMassSum);
   b.x -= bestNx * sep * (invMassB / invMassSum);
   b.z -= bestNz * sep * (invMassB / invMassSum);
 
-  // 2. Approximate true world Contact Point (deepest penetrating corner between A & B)
-  let bestContactX = (a.x + b.x) * 0.5;
-  let bestContactZ = (a.z + b.z) * 0.5;
   let minProjA = Infinity;
   let maxProjB = -Infinity;
   let deepA = cornersA[0];
@@ -313,20 +443,17 @@ export function resolveVehicleOBBCollision(
       deepB = cornersB[i];
     }
   }
-  bestContactX = (deepA.x + deepB.x) * 0.5;
-  bestContactZ = (deepA.z + deepB.z) * 0.5;
+  const bestContactX = (deepA.x + deepB.x) * 0.5;
+  const bestContactZ = (deepA.z + deepB.z) * 0.5;
 
-  // Lever arms from vehicle centers to contact point
   const rAx = bestContactX - a.x;
   const rAz = bestContactZ - a.z;
   const rBx = bestContactX - b.x;
   const rBz = bestContactZ - b.z;
 
-  // Rotational inertia for rectangular chassis: I = m * (w^2 + l^2) / 3
   const invIA = 1 / (a.mass * ((a.halfW * a.halfW + a.halfL * a.halfL) * 0.65));
   const invIB = 1 / (b.mass * ((b.halfW * b.halfW + b.halfL * b.halfL) * 0.65));
 
-  // Velocity at contact point including yaw spin (omega x r in XZ plane -> (omega * rz, -omega * rx))
   const vAx = a.vx + a.angularVel * rAz;
   const vAz = a.vz - a.angularVel * rAx;
   const vBx = b.vx + b.angularVel * rBz;
@@ -336,10 +463,9 @@ export function resolveVehicleOBBCollision(
   const rvz = vAz - vBz;
   const velAlongNormal = rvx * bestNx + rvz * bestNz;
 
-  let impactSpeed = Math.max(0, -velAlongNormal);
+  const impactSpeed = Math.max(0, -velAlongNormal);
 
   if (velAlongNormal < 0) {
-    // Automotive metal restitution (0.26 = realistic crunch + rebound without bouncy-ball feel)
     const restitution = 0.26;
     const rACrossN = rAx * bestNz - rAz * bestNx;
     const rBCrossN = rBx * bestNz - rBz * bestNx;
@@ -355,12 +481,9 @@ export function resolveVehicleOBBCollision(
     b.vx -= impX * invMassB;
     b.vz -= impZ * invMassB;
 
-    // Off-center impact spins the struck car realistically (PIT maneuver / T-bone spinout!)
-    // Torque in Y = r.z * impX - r.x * impZ
     a.angularVel = Math.max(-5.5, Math.min(5.5, a.angularVel + (rAz * impX - rAx * impZ) * invIA * 0.9));
     b.angularVel = Math.max(-5.5, Math.min(5.5, b.angularVel - (rBz * impX - rBx * impZ) * invIB * 0.9));
 
-    // Tangential Coulomb scraping friction (real sideswipe drag!)
     const tx = -bestNz;
     const tz = bestNx;
     const velAlongTan = rvx * tx + rvz * tz;
@@ -379,7 +502,6 @@ export function resolveVehicleOBBCollision(
     b.vz -= fImpZ * invMassB;
   }
 
-  // Mass-weighted structural damage (heavier SUV deals more damage to lighter sports car!)
   const baseDmg = impactSpeed > 4 ? (impactSpeed - 4) * 1.15 : 0;
   const damageA = Math.min(34, baseDmg * (b.mass / (a.mass + b.mass)) * 2);
   const damageB = Math.min(34, baseDmg * (a.mass / (a.mass + b.mass)) * 2);
@@ -410,102 +532,123 @@ export interface VehicleRigidDriveInput {
   maxSpeed: number;
   accel: number;
   handling: number;
+  health?: number;
   dt: number;
 }
 
 export interface VehicleRigidDriveOutput {
   vx: number;
   vz: number;
-  speed: number; // Signed forward speed along heading
+  speed: number;
   heading: number;
   angularVel: number;
   steerAngle: number;
   bodyPitch: number;
   bodyRoll: number;
   isDrifting: boolean;
+  gear: number;
+  rpmRatio: number;
 }
 
 /**
- * Real 2D Velocity-Vector Automotive Dynamics:
- * Separates forward traction from lateral tire grip so high-speed drifts, handbrake slides,
- * and post-crash sideways skids / spinouts behave like real physics instead of moving on rails!
+ * Upgraded 2D Velocity-Vector Automotive Dynamics with 6-Speed Gearbox Torque Curve,
+ * Counter-Steer Drift Stabilization, Burnout Launch, and Engine Health Scaling.
  */
 export function stepVehicleRigidDrive(input: VehicleRigidDriveInput): VehicleRigidDriveOutput {
   const { dt, maxSpeed, accel, handling } = input;
-  const effectiveMax = input.nitro ? maxSpeed * 1.28 : maxSpeed;
-  const effectiveAccel = input.nitro ? accel * 1.55 : accel;
+  const healthFactor = input.health !== undefined && input.health < 35 ? 0.72 + (input.health / 35) * 0.28 : 1.0;
+  const effectiveMax = (input.nitro ? maxSpeed * 1.3 : maxSpeed) * healthFactor;
+  const effectiveAccel = (input.nitro ? accel * 1.58 : accel) * healthFactor;
 
   const fx = Math.sin(input.heading);
   const fz = Math.cos(input.heading);
   const rx = Math.cos(input.heading);
   const rz = -Math.sin(input.heading);
 
-  // Decompose current world velocity into forward & lateral tire frame
   let vFwd = input.vx * fx + input.vz * fz;
   let vLat = input.vx * rx + input.vz * rz;
   const prevFwd = vFwd;
 
-  // Longitudinal engine / brake / rolling resistance forces
+  // 6-speed gearbox ratio simulation
+  const speedRatio = Math.max(0, Math.min(1, Math.abs(vFwd) / Math.max(1, maxSpeed)));
+  const gearThresholds = [0, 0.16, 0.34, 0.54, 0.74, 0.9];
+  let gear = vFwd < -0.5 ? -1 : 1;
+  if (gear > 0) {
+    for (let g = 5; g >= 0; g--) {
+      if (speedRatio >= gearThresholds[g]) {
+        gear = g + 1;
+        break;
+      }
+    }
+  }
+  const lowThresh = gear > 0 ? gearThresholds[gear - 1] : 0;
+  const highThresh = gear > 0 && gear < 6 ? gearThresholds[gear] : 1.05;
+  const gearSpan = Math.max(0.1, highThresh - lowThresh);
+  const rpmRatio =
+    gear < 0
+      ? Math.min(1, 0.28 + (Math.abs(vFwd) / (maxSpeed * 0.35)) * 0.65)
+      : Math.min(1, Math.max(0.18, 0.24 + ((speedRatio - lowThresh) / gearSpan) * 0.74 + (input.throttle > 0 ? 0.08 : 0)));
+
+  // Torque boost in lower gears for punchy supercar launch
+  const gearTorque = gear <= 2 ? 1.12 : gear <= 4 ? 1.02 : 0.94;
+
   if (input.throttle > 0.01) {
-    const accelFactor = Math.max(0.22, 1 - Math.max(0, vFwd) / (effectiveMax * 1.15));
+    const accelFactor = Math.max(0.24, 1 - Math.max(0, vFwd) / (effectiveMax * 1.16)) * gearTorque;
     vFwd += input.throttle * effectiveAccel * accelFactor * dt;
   } else if (input.throttle < -0.01) {
     if (vFwd > 1.5) {
-      vFwd -= effectiveAccel * 1.9 * dt;
+      vFwd -= effectiveAccel * 2.05 * dt;
     } else {
-      vFwd += input.throttle * effectiveAccel * 0.65 * dt;
+      vFwd += input.throttle * effectiveAccel * 0.68 * dt;
     }
   } else {
-    const drag = Math.sign(vFwd) * Math.min(Math.abs(vFwd), (4.2 + Math.abs(vFwd) * 0.22) * dt);
+    const drag = Math.sign(vFwd) * Math.min(Math.abs(vFwd), (4.0 + Math.abs(vFwd) * 0.22) * dt);
     vFwd -= drag;
   }
 
   if (input.handbrake) {
-    const brakeDecel = Math.sign(vFwd) * Math.min(Math.abs(vFwd), 18 * dt);
+    const brakeDecel = Math.sign(vFwd) * Math.min(Math.abs(vFwd), 16.5 * dt);
     vFwd -= brakeDecel;
   }
 
-  vFwd = Math.max(-maxSpeed * 0.35, Math.min(effectiveMax, vFwd));
+  vFwd = Math.max(-maxSpeed * 0.36, Math.min(effectiveMax, vFwd));
 
-  // Smooth steering rack angle
-  const targetSteer = input.steerInput * 0.52;
-  const steerAngle = input.steerAngle + (targetSteer - input.steerAngle) * (1 - Math.exp(-10 * dt));
-
+  // Speed-sensitive steering angle + quick counter-steer rack response
   const absFwd = Math.abs(vFwd);
-  const speedTurnScale = Math.min(1, absFwd / 6.0) * (1 / (1 + absFwd * 0.015));
-  const driftMult = input.handbrake && absFwd > 8 ? 1.5 : 1.0;
+  const highSpeedLock = 1 / (1 + Math.max(0, absFwd - 28) * 0.008);
+  const targetSteer = input.steerInput * 0.54 * highSpeedLock;
+  const steerAngle = input.steerAngle + (targetSteer - input.steerAngle) * (1 - Math.exp(-12 * dt));
+
+  const speedTurnScale = Math.min(1, absFwd / 5.5) * (1 / (1 + absFwd * 0.014));
+  const driftMult = input.handbrake && absFwd > 7.5 ? 1.55 : 1.0;
   const reverseSign = vFwd >= -0.05 ? 1 : -1;
 
-  // Combine driver steering yaw rate with crash-induced angular momentum (which decays smoothly via tire grip)
   const steerYawRate = -steerAngle * handling * speedTurnScale * driftMult * reverseSign;
-  const angularVel = input.angularVel * Math.exp(-4.6 * dt);
+  const angularVel = input.angularVel * Math.exp(-4.8 * dt);
   const heading = input.heading + (steerYawRate + angularVel) * dt;
 
-  // Recompute basis after yaw step so steering generates realistic lateral slip!
   const nFx = Math.sin(heading);
   const nFz = Math.cos(heading);
   const nRx = Math.cos(heading);
   const nRz = -Math.sin(heading);
 
-  // Project pre-grip world vector into new heading frame, then damp lateral slip via tire friction
   const rawVx = fx * vFwd + rx * vLat;
   const rawVz = fz * vFwd + rz * vLat;
   const newFwd = rawVx * nFx + rawVz * nFz;
   const rawLat = rawVx * nRx + rawVz * nRz;
 
-  // Lower lateral tire grip during handbrake drift so the tail swings out smoothly!
-  const lateralGrip = input.handbrake ? 2.1 : 7.8;
+  // Progressive tire lateral slip grip: buttery handbrake power-slides with clean recovery
+  const lateralGrip = input.handbrake ? 1.95 : Math.abs(rawLat) > 4.5 ? 5.6 : 8.2;
   const dampedLat = rawLat * Math.exp(-lateralGrip * dt);
 
   const outVx = nFx * newFwd + nRx * dampedLat;
   const outVz = nFz * newFwd + nRz * dampedLat;
 
   const isDrifting =
-    Math.abs(dampedLat) > 2.6 ||
-    (input.handbrake && absFwd > 9 && Math.abs(input.steerInput) > 0.2) ||
-    (absFwd > 26 && Math.abs(steerAngle) > 0.36);
+    Math.abs(dampedLat) > 2.4 ||
+    (input.handbrake && absFwd > 8.5 && Math.abs(input.steerInput) > 0.18) ||
+    (absFwd > 25 && Math.abs(steerAngle) > 0.35);
 
-  // Realistic suspension pitch (squat/dive) & lateral body roll from real tire slip + G-forces
   const longAccel = (newFwd - prevFwd) / Math.max(dt, 0.001);
   const bodyPitch = Math.max(-0.095, Math.min(0.095, -longAccel * 0.0028));
   const lateralG = steerAngle * Math.min(absFwd, 45) * 0.0082 * reverseSign + dampedLat * 0.014;
@@ -521,6 +664,8 @@ export function stepVehicleRigidDrive(input: VehicleRigidDriveInput): VehicleRig
     bodyPitch,
     bodyRoll,
     isDrifting,
+    gear,
+    rpmRatio,
   };
 }
 
@@ -533,7 +678,7 @@ export interface PolicePursuitInput {
   targetVx: number;
   targetVz: number;
   targetHeading: number;
-  role: 'pursuer' | 'flanker';
+  role: 'pursuer' | 'flanker' | 'interceptor' | 'roadblock';
   wantedStars: number;
   maxSpeed: number;
   inVehicle: boolean;
@@ -546,10 +691,11 @@ export interface PolicePursuitCommand {
 }
 
 /**
- * Smart Tactical Police Pursuit Controller:
- * Instead of blindly ramming full-throttle straight into the player's rear bumper ("dakhel fle7za9"),
- * pursuers maintain safe braking distance / pace behind or pull alongside on a side lane,
- * while flankers swing wide to intercept ahead or box the player in cleanly!
+ * Multi-Unit Tactical SC-PD Pursuit AI:
+ * - 'pursuer': Paces behind or pulls alongside on an adjacent lane (never blindly rear-ends!)
+ * - 'flanker': Leads ahead + wide lateral offset to box in at intersections
+ * - 'interceptor': Aggressive PIT-position maneuver at 3+ stars (targets rear quarter panel!)
+ * - 'roadblock': Holds angled barricade stance across avenue until suspect breaches close range!
  */
 export function computePolicePursuitSteering(input: PolicePursuitInput): PolicePursuitCommand {
   const dx = input.targetX - input.px;
@@ -557,28 +703,42 @@ export function computePolicePursuitSteering(input: PolicePursuitInput): PoliceP
   const dist = Math.hypot(dx, dz);
   const targetSpeedMag = Math.hypot(input.targetVx, input.targetVz);
 
-  // Side vector perpendicular to target's heading so police pull ALONGSIDE rather than into rear bumper!
+  if (input.role === 'roadblock' && dist > 20) {
+    // Hold angled roadblock barricade across avenue until suspect breaks past!
+    return {
+      desiredHeading: input.pHeading,
+      targetSpeed: 0,
+      braking: true,
+    };
+  }
+
   const sideX = Math.cos(input.targetHeading);
   const sideZ = -Math.sin(input.targetHeading);
   const fwdX = Math.sin(input.targetHeading);
   const fwdZ = Math.cos(input.targetHeading);
 
-  // Determine which side of target the cruiser is currently on (+1 right, -1 left)
   const relSide = dx * sideX + dz * sideZ >= 0 ? -1 : 1;
 
   let aimX = input.targetX;
   let aimZ = input.targetZ;
 
   if (input.role === 'flanker') {
-    // Flanker leads ahead + pulls into an adjacent lane (5.8m offset) to box/intercept smoothly!
-    const leadTime = Math.min(1.6, dist / 28);
-    aimX = input.targetX + input.targetVx * leadTime + sideX * relSide * 5.8;
-    aimZ = input.targetZ + input.targetVz * leadTime + sideZ * relSide * 5.8;
+    const leadTime = Math.min(1.7, dist / 26);
+    aimX = input.targetX + input.targetVx * leadTime + sideX * relSide * 6.0;
+    aimZ = input.targetZ + input.targetVz * leadTime + sideZ * relSide * 6.0;
+  } else if (input.role === 'interceptor' && input.inVehicle && input.wantedStars >= 3) {
+    // Tactical PIT position: aim for suspect's rear-left or rear-right quarter panel when close
+    if (dist < 16) {
+      aimX = input.targetX - fwdX * 1.8 + sideX * relSide * 2.3;
+      aimZ = input.targetZ - fwdZ * 1.8 + sideZ * relSide * 2.3;
+    } else {
+      const leadTime = Math.min(1.2, dist / 32);
+      aimX = input.targetX + input.targetVx * leadTime + sideX * relSide * 3.5;
+      aimZ = input.targetZ + input.targetVz * leadTime + sideZ * relSide * 3.5;
+    }
   } else {
-    // Pursuer trails behind at a tactical gap (11m behind) or pulls parallel if close!
     if (input.inVehicle) {
       if (dist < 14) {
-        // Pull cleanly alongside at +4.8m lateral offset instead of rear-ending!
         aimX = input.targetX + fwdX * 2.5 + sideX * relSide * 4.8;
         aimZ = input.targetZ + fwdZ * 2.5 + sideZ * relSide * 4.8;
       } else {
@@ -586,31 +746,27 @@ export function computePolicePursuitSteering(input: PolicePursuitInput): PoliceP
         aimZ = input.targetZ - fwdZ * 9.5 + sideZ * relSide * 2.2;
       }
     } else {
-      // Target on foot: stop safely 8.5m away instead of running them over endlessly
-      aimX = input.targetX + sideX * relSide * 4.5;
-      aimZ = input.targetZ + sideZ * relSide * 4.5;
+      aimX = input.targetX + sideX * relSide * 4.8;
+      aimZ = input.targetZ + sideZ * relSide * 4.8;
     }
   }
 
   const desiredHeading = Math.atan2(aimX - input.px, aimZ - input.pz);
-  const chaseCap = Math.min(input.maxSpeed * 0.78, 22 + input.wantedStars * 5.5);
+  const chaseCap = Math.min(input.maxSpeed * 0.88, 23 + input.wantedStars * 6.2);
 
   let targetSpeed = chaseCap;
   let braking = false;
 
-  // Check if directly behind target bumper and too close -> brake & pace!
   const fwdToTargetDot =
     (Math.sin(input.pHeading) * dx + Math.cos(input.pHeading) * dz) / Math.max(dist, 0.01);
 
-  if (!input.inVehicle && dist < 9.5) {
+  if (!input.inVehicle && dist < 10.5) {
     targetSpeed = 0;
     braking = true;
-  } else if (dist < 8.5 && fwdToTargetDot > 0.65) {
-    // Never slam into the rear bumper: actively brake to match or fall below player speed!
+  } else if (dist < 8.5 && fwdToTargetDot > 0.65 && input.role !== 'interceptor') {
     targetSpeed = Math.max(0, targetSpeedMag * 0.72 - 4);
     braking = true;
   } else if (dist < 15 && input.role === 'pursuer' && fwdToTargetDot > 0.7) {
-    // Pace cleanly behind/alongside player
     targetSpeed = Math.min(chaseCap, Math.max(6, targetSpeedMag + 3.5));
   }
 
@@ -625,7 +781,7 @@ export interface WantedState {
 }
 
 export function addWantedHeat(state: WantedState, heatDelta: number): WantedState {
-  const heat = Math.min(500, state.heat + heatDelta);
+  const heat = Math.min(550, state.heat + heatDelta);
   let stars = state.stars;
   if (heat >= 400) stars = Math.max(stars, 5);
   else if (heat >= 280) stars = Math.max(stars, 4);
@@ -636,7 +792,7 @@ export function addWantedHeat(state: WantedState, heatDelta: number): WantedStat
   return {
     stars,
     heat,
-    cooldownTimer: stars > 0 ? 18 : 0,
+    cooldownTimer: stars > 0 ? 16 + stars * 2 : 0,
     spotted: true,
   };
 }
@@ -644,13 +800,18 @@ export function addWantedHeat(state: WantedState, heatDelta: number): WantedStat
 export function stepWantedSystem(
   state: WantedState,
   policeDistance: number,
-  dt: number
+  dt: number,
+  stealthMultiplier = 1.0
 ): { next: WantedState; escaped: boolean } {
   if (state.stars <= 0) {
-    return { next: { stars: 0, heat: Math.max(0, state.heat - 5 * dt), cooldownTimer: 0, spotted: false }, escaped: false };
+    return {
+      next: { stars: 0, heat: Math.max(0, state.heat - 5 * dt), cooldownTimer: 0, spotted: false },
+      escaped: false,
+    };
   }
 
-  const spotted = policeDistance < 72;
+  const sightRadius = (68 + state.stars * 4) * stealthMultiplier;
+  const spotted = policeDistance < sightRadius;
   if (spotted) {
     return {
       next: {
@@ -689,20 +850,30 @@ export interface HumanoidPoseInput {
   locomotion: LocomotionState;
   stridePhase: number;
   speedNorm: number; // 0..1 (1 = full sprint)
+  forwardNorm?: number; // -1..1 signed forward gait direction
+  strafeNorm?: number; // -1..1 signed lateral strafe direction
+  accelLean?: number; // -1..1 acceleration/braking pitch
   turnRate: number; // rad/s
   breathTime: number;
+  lookYaw?: number;
+  lookPitch?: number;
   aiming: boolean;
+  twoHandedWeapon?: boolean;
   recoil: number; // 0..1
   meleeProgress: number; // 0..1
+  meleeComboStep?: number; // 0, 1, 2
   rollProgress: number; // 0..1
+  slideProgress?: number; // 0..1
+  vaultProgress?: number; // 0..1
+  knockdownProgress?: number; // 0..1
   landCompression: number; // 0..1
   verticalVelocity: number;
 }
 
 /**
- * Computes anatomically grounded procedural joint angles for our 14-part humanoid rig.
- * Uses distance-synced stride phase, pelvis counter-rotation, heel-strike to toe-off knee/ankle curves,
- * forward acceleration lean, turn banking, recoil kick, combat roll, and breathing idle sway.
+ * Computes anatomically grounded procedural joint angles for our upgraded humanoid rig.
+ * Supports 8-way directional strafing & backward walking, contrapposto idle, crouch stealth,
+ * tactical power-slide, car-hood parkour vault, 3-hit martial arts melee combo, and ragdoll knockdown.
  */
 export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
   const {
@@ -719,12 +890,19 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
     verticalVelocity,
   } = input;
 
-  // Baseline neutral anatomical standing pose
+  const fwdDir = input.forwardNorm !== undefined ? (input.forwardNorm < -0.08 ? -1 : 1) : 1;
+  const strafe = input.strafeNorm ?? 0;
+  const accelLean = input.accelLean ?? 0;
+  const lookYaw = Math.max(-0.55, Math.min(0.55, input.lookYaw ?? 0));
+  const lookPitch = Math.max(-0.35, Math.min(0.35, input.lookPitch ?? 0));
+
+  let pelvisX = 0;
   let pelvisY = 0.96;
   let pelvisPitch = 0;
   let pelvisRoll = 0;
   let pelvisYaw = 0;
   let spinePitch = 0;
+  let spineRoll = 0;
   let spineYaw = 0;
   let headYaw = 0;
   let headPitch = 0;
@@ -741,11 +919,11 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
 
   let leftShoulderX = 0.04;
   let leftShoulderZ = 0.14;
-  let leftElbowX = -0.18;
+  let leftElbowX = -0.2;
 
   let rightShoulderX = 0.04;
   let rightShoulderZ = -0.14;
-  let rightElbowX = -0.18;
+  let rightElbowX = -0.2;
 
   let bodyScaleX = 1;
   let bodyScaleY = 1;
@@ -753,59 +931,150 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
   if (locomotion === 'idle') {
     const breath = Math.sin(breathTime * 2.1);
     const sway = Math.sin(breathTime * 0.85);
+    pelvisX = sway * 0.018;
     pelvisY = 0.96 + breath * 0.008;
-    pelvisRoll = sway * 0.025;
+    pelvisRoll = sway * 0.03;
     spinePitch = 0.02 + breath * 0.018;
-    spineYaw = -sway * 0.04;
-    headYaw = Math.sin(breathTime * 0.55) * 0.12;
-    headPitch = Math.sin(breathTime * 0.4) * 0.04;
+    spineRoll = -sway * 0.022;
+    spineYaw = -sway * 0.04 + lookYaw * 0.25;
+    headYaw = Math.sin(breathTime * 0.55) * 0.08 + lookYaw * 0.65;
+    headPitch = Math.sin(breathTime * 0.4) * 0.03 + lookPitch * 0.65;
+    leftKneeX = 0.04 + Math.max(0, sway) * 0.06;
+    rightKneeX = 0.04 + Math.max(0, -sway) * 0.06;
     leftShoulderX = 0.04 + sway * 0.03;
     rightShoulderX = 0.04 - sway * 0.03;
     leftElbowX = -0.22 - breath * 0.03;
     rightElbowX = -0.22 - breath * 0.03;
+  } else if (locomotion === 'crouch' || locomotion === 'crouch_walk') {
+    const moving = locomotion === 'crouch_walk' && speedNorm > 0.02;
+    const phase = stridePhase * fwdDir;
+    const s = moving ? Math.sin(phase) : 0;
+    const c = moving ? Math.cos(phase) : 0;
+    const breath = Math.sin(breathTime * 2.2);
+
+    pelvisY = 0.65 + (moving ? -Math.cos(phase * 2) * 0.028 : breath * 0.006);
+    pelvisPitch = 0.14;
+    spinePitch = 0.26;
+    spineYaw = -s * 0.12 + lookYaw * 0.2;
+    headYaw = lookYaw * 0.55;
+    headPitch = -0.28 + lookPitch * 0.5;
+
+    leftHipX = -0.78 - s * 0.36;
+    leftKneeX = 1.12 + Math.max(0, -c) * 0.38;
+    leftAnkleX = -0.32;
+
+    rightHipX = -0.78 + s * 0.36;
+    rightKneeX = 1.12 + Math.max(0, c) * 0.38;
+    rightAnkleX = -0.32;
+
+    leftHipZ = 0.08 + strafe * 0.18 * c;
+    rightHipZ = -0.08 + strafe * 0.18 * c;
+
+    leftShoulderX = -0.25 + s * 0.28;
+    rightShoulderX = -0.25 - s * 0.28;
+    leftElbowX = -0.65;
+    rightElbowX = -0.65;
   } else if (locomotion === 'walk' || locomotion === 'jog' || locomotion === 'sprint') {
-    const s = Math.sin(stridePhase);
-    const c = Math.cos(stridePhase);
-    const dbl = Math.cos(stridePhase * 2);
+    const phase = stridePhase * fwdDir;
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    const armLag = Math.sin(phase - 0.28);
+    const dbl = Math.cos(phase * 2);
 
-    const amp = 0.38 + speedNorm * 0.62; // Leg swing amplitude scales smoothly with speed
-    const armAmp = 0.32 + speedNorm * 0.72;
-    const bobAmp = 0.026 + speedNorm * 0.058;
+    const amp = 0.38 + speedNorm * 0.64;
+    const armAmp = 0.34 + speedNorm * 0.74;
+    const bobAmp = 0.024 + speedNorm * 0.056;
 
-    // Double-frequency vertical center-of-mass bounce (lowest at passing, highest at push-off)
-    pelvisY = 0.95 - speedNorm * 0.045 - dbl * bobAmp;
-    // Forward athletic lean into sprint
-    pelvisPitch = 0.04 + speedNorm * 0.24;
-    spinePitch = 0.03 + speedNorm * 0.18;
-    // Natural pelvis counter-rotation vs upper torso twist
-    pelvisYaw = s * (0.08 + speedNorm * 0.12);
-    spineYaw = -s * (0.12 + speedNorm * 0.2);
-    // Lateral lean into sharp turns
-    pelvisRoll = Math.max(-0.22, Math.min(0.22, -turnRate * 0.08 * (0.4 + speedNorm)));
-    headYaw = Math.max(-0.35, Math.min(0.35, turnRate * 0.11)) - spineYaw * 0.5;
-    headPitch = -spinePitch * 0.65;
+    // Lateral weight transfer + strafe hip shift
+    pelvisX = s * 0.022 + strafe * 0.04;
+    pelvisY = 0.95 - speedNorm * 0.048 - dbl * bobAmp;
 
-    // Left leg: swing + authentic knee flexion during recovery phase (when swinging forward)
+    // Forward athletic lean + dynamic acceleration/braking pitch
+    pelvisPitch = (0.04 + speedNorm * 0.22) * fwdDir + accelLean * 0.12;
+    spinePitch = (0.03 + speedNorm * 0.19) * fwdDir + accelLean * 0.14;
+
+    // Counter-rotating pelvis vs shoulders
+    pelvisYaw = s * (0.09 + speedNorm * 0.13) - strafe * 0.22;
+    spineYaw = -s * (0.13 + speedNorm * 0.22) + strafe * 0.15;
+
+    // Banking into sharp turns & lateral strafes
+    const bankAngle = Math.max(-0.24, Math.min(0.24, -turnRate * 0.08 * (0.4 + speedNorm) - strafe * 0.11));
+    pelvisRoll = bankAngle;
+    spineRoll = bankAngle * 0.55;
+
+    headYaw = Math.max(-0.42, Math.min(0.42, turnRate * 0.11 + lookYaw * 0.45)) - spineYaw * 0.5;
+    headPitch = -spinePitch * 0.65 + lookPitch * 0.35;
+
+    // Left leg: swing + recovery knee bend + heel-strike dorsiflexion to toe push-off
     leftHipX = -s * amp;
     const leftSwing = Math.max(0, -c);
-    const leftPush = Math.max(0, s);
-    leftKneeX = 0.12 + leftSwing * (0.65 + speedNorm * 0.75) + leftPush * 0.2;
-    leftAnkleX = -leftHipX * 0.35 - leftSwing * 0.3;
+    const leftHeelStrike = Math.max(0, s) * (1 - leftSwing);
+    leftKneeX = 0.11 + leftSwing * (0.68 + speedNorm * 0.78) + Math.max(0, s) * 0.16;
+    leftAnkleX = -leftHipX * 0.32 - leftSwing * 0.26 + leftHeelStrike * 0.18;
 
     // Right leg: 180 deg out of phase
     rightHipX = s * amp;
     const rightSwing = Math.max(0, c);
-    const rightPush = Math.max(0, -s);
-    rightKneeX = 0.12 + rightSwing * (0.65 + speedNorm * 0.75) + rightPush * 0.2;
-    rightAnkleX = -rightHipX * 0.35 - rightSwing * 0.3;
+    const rightHeelStrike = Math.max(0, -s) * (1 - rightSwing);
+    rightKneeX = 0.11 + rightSwing * (0.68 + speedNorm * 0.78) + Math.max(0, -s) * 0.16;
+    rightAnkleX = -rightHipX * 0.32 - rightSwing * 0.26 + rightHeelStrike * 0.18;
 
-    // Counter-swinging arms with dynamic elbow tuck at sprint
+    // Lateral strafe hip abduction/adduction crossover step
+    const strafeStep = strafe * 0.26;
+    leftHipZ = 0.03 + Math.max(-0.18, s * strafeStep);
+    rightHipZ = -0.03 + Math.min(0.18, s * strafeStep);
+
+    // Counter-swinging arms with natural secondary forearm phase lag
     leftShoulderX = s * armAmp;
     rightShoulderX = -s * armAmp;
     leftShoulderZ = 0.14 + speedNorm * 0.08;
     rightShoulderZ = -0.14 - speedNorm * 0.08;
-    leftElbowX = -0.35 - speedNorm * 0.85 - Math.max(0, -s) * 0.35;
-    rightElbowX = -0.35 - speedNorm * 0.85 - Math.max(0, s) * 0.35;
+    leftElbowX = -0.34 - speedNorm * 0.88 - Math.max(0, -armLag) * 0.38;
+    rightElbowX = -0.34 - speedNorm * 0.88 - Math.max(0, armLag) * 0.38;
+  } else if (locomotion === 'slide') {
+    // High-speed low-profile tactical baseball/parkour slide!
+    const t = Math.max(0, Math.min(1, input.slideProgress ?? 0.5));
+    const settle = Math.sin(t * Math.PI);
+    pelvisY = 0.36 + (1 - settle) * 0.12;
+    pelvisPitch = -0.68;
+    pelvisYaw = 0.28;
+    spinePitch = 0.35;
+    headPitch = 0.22;
+    // Lead right leg extended forward, left leg tucked beneath
+    rightHipX = -0.55;
+    rightKneeX = 0.18;
+    rightAnkleX = 0.25;
+    leftHipX = -0.95;
+    leftKneeX = 1.55;
+    leftHipZ = 0.32;
+    // Left hand trailing near asphalt for balance, right arm ready
+    leftShoulderX = 0.45;
+    leftShoulderZ = 0.52;
+    leftElbowX = -0.25;
+    rightShoulderX = -0.85;
+    rightElbowX = -0.65;
+  } else if (locomotion === 'vault') {
+    // Athletic one-handed car-hood parkour vault!
+    const t = Math.max(0, Math.min(1, input.vaultProgress ?? 0.5));
+    const arc = Math.sin(t * Math.PI);
+    pelvisY = 0.98 + arc * 0.34;
+    pelvisPitch = 0.24 * arc;
+    pelvisRoll = -0.38 * arc;
+    spinePitch = 0.28 * arc;
+    // Legs tucked sideways over the car hood
+    leftHipX = -0.95 * arc;
+    leftKneeX = 1.35 * arc;
+    rightHipX = -0.82 * arc;
+    rightKneeX = 1.2 * arc;
+    leftHipZ = 0.35 * arc;
+    rightHipZ = 0.25 * arc;
+    // Left palm planted down on hood, right arm counter-balancing high
+    leftShoulderX = -0.65 * arc;
+    leftShoulderZ = 0.25;
+    leftElbowX = -0.15;
+    rightShoulderX = -1.1 * arc;
+    rightShoulderZ = -0.55 * arc;
+    rightElbowX = -0.55;
   } else if (locomotion === 'jump' || locomotion === 'fall') {
     const rising = verticalVelocity > 0;
     pelvisY = rising ? 1.02 : 0.94;
@@ -826,7 +1095,6 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
       bodyScaleY = 1.09;
     }
   } else if (locomotion === 'roll') {
-    // Full tucked forward combat somersault
     const t = Math.max(0, Math.min(1, rollProgress));
     pelvisY = 0.56 + Math.sin(t * Math.PI) * 0.18;
     pelvisPitch = t * Math.PI * 2;
@@ -857,26 +1125,72 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
     leftElbowX = -0.5;
     rightElbowX = -0.5;
   } else if (locomotion === 'melee') {
-    // Crisp martial-arts windup -> punch strike -> recovery curve
+    // 3-Hit Martial Arts Combo: 0 = Left Jab, 1 = Right Power Cross, 2 = Heavy Hook/Uppercut!
     const t = Math.max(0, Math.min(1, meleeProgress));
-    const strike = t < 0.28 ? -t / 0.28 : t < 0.52 ? ((t - 0.28) / 0.24) * 2 - 1 : 1 - (t - 0.52) / 0.48;
-    pelvisY = 0.91;
-    pelvisYaw = -strike * 0.35;
-    spineYaw = strike * 0.65;
-    spinePitch = 0.14;
-    leftHipX = -0.25;
-    leftKneeX = 0.32;
-    rightHipX = 0.22;
-    rightKneeX = 0.24;
-    // Right hand throws cross punch, left hand guards chin
-    rightShoulderX = -1.45 * Math.max(0, strike) + 0.35 * Math.max(0, -strike);
-    rightElbowX = -0.15 - (1 - Math.max(0, strike)) * 1.1;
-    leftShoulderX = -0.75;
-    leftElbowX = -1.35;
+    const combo = (input.meleeComboStep ?? 1) % 3;
+    const strike = t < 0.26 ? -t / 0.26 : t < 0.52 ? ((t - 0.26) / 0.26) * 2 - 1 : 1 - (t - 0.52) / 0.48;
+    pelvisY = 0.9;
+    spinePitch = 0.16;
+    leftHipX = -0.28;
+    leftKneeX = 0.36;
+    rightHipX = 0.24;
+    rightKneeX = 0.26;
+
+    if (combo === 0) {
+      // Fast Left Lead Jab
+      pelvisYaw = strike * 0.28;
+      spineYaw = -strike * 0.55;
+      leftShoulderX = -1.45 * Math.max(0, strike) + 0.25 * Math.max(0, -strike);
+      leftElbowX = -0.14 - (1 - Math.max(0, strike)) * 1.1;
+      rightShoulderX = -0.78;
+      rightElbowX = -1.35;
+    } else if (combo === 1) {
+      // Heavy Right Cross
+      pelvisYaw = -strike * 0.38;
+      spineYaw = strike * 0.68;
+      rightShoulderX = -1.5 * Math.max(0, strike) + 0.35 * Math.max(0, -strike);
+      rightElbowX = -0.12 - (1 - Math.max(0, strike)) * 1.15;
+      leftShoulderX = -0.75;
+      leftElbowX = -1.35;
+    } else {
+      // Knockout Uppercut / Hook
+      pelvisY = 0.86 + Math.max(0, strike) * 0.12;
+      pelvisYaw = -strike * 0.48;
+      spineYaw = strike * 0.82;
+      spinePitch = 0.08 - Math.max(0, strike) * 0.18;
+      rightShoulderX = -1.65 * Math.max(0, strike) + 0.4 * Math.max(0, -strike);
+      rightShoulderZ = -0.32;
+      rightElbowX = -0.68;
+      leftShoulderX = -0.7;
+      leftElbowX = -1.3;
+    }
+  } else if (locomotion === 'knockdown') {
+    // Organic Ragdoll Collapse onto Ground (knees buckle, torso drops onto asphalt, arms splay naturally!)
+    const k = Math.max(0, Math.min(1, input.knockdownProgress ?? 1));
+    const ease = 1 - Math.pow(1 - k, 3);
+    pelvisY = 0.96 - ease * 0.78; // Drops smoothly down to y = 0.18 on ground
+    pelvisPitch = ease * 1.46; // Lies flat horizontally
+    pelvisRoll = ease * 0.28;
+    spinePitch = ease * 0.12;
+    spineYaw = ease * 0.22;
+    headYaw = ease * 0.45;
+    headPitch = -ease * 0.25;
+    leftHipX = -ease * 0.35;
+    leftHipZ = ease * 0.26;
+    leftKneeX = ease * 0.65;
+    rightHipX = ease * 0.15;
+    rightHipZ = -ease * 0.22;
+    rightKneeX = ease * 0.38;
+    leftShoulderX = -ease * 0.45;
+    leftShoulderZ = ease * 0.85;
+    leftElbowX = -ease * 0.55;
+    rightShoulderX = ease * 0.25;
+    rightShoulderZ = -ease * 0.75;
+    rightElbowX = -ease * 0.7;
   }
 
   // Landing impact knee absorption & squash
-  if (landCompression > 0.01 && locomotion !== 'roll') {
+  if (landCompression > 0.01 && locomotion !== 'roll' && locomotion !== 'slide' && locomotion !== 'knockdown') {
     pelvisY -= landCompression * 0.2;
     leftHipX -= landCompression * 0.35;
     rightHipX -= landCompression * 0.35;
@@ -887,24 +1201,45 @@ export function computeHumanoidPose(input: HumanoidPoseInput): HumanoidPose {
     bodyScaleY = 1 - landCompression * 0.11;
   }
 
-  // Weapon aiming / firing upper-body additive override (works seamlessly while walking or sprinting!)
-  if (aiming && locomotion !== 'roll' && locomotion !== 'swim') {
-    spineYaw = 0.24;
-    headYaw = -0.2;
-    rightShoulderX = -1.48 - recoil * 0.36;
-    rightShoulderZ = -0.05;
-    rightElbowX = -0.12 - recoil * 0.24;
-    leftShoulderX = -1.22 - recoil * 0.18;
-    leftShoulderZ = 0.32;
-    leftElbowX = -0.68;
+  // Weapon aiming / firing upper-body additive override (distinct Pistol vs Two-Handed Rifle/Shotgun cheek weld!)
+  if (
+    aiming &&
+    locomotion !== 'roll' &&
+    locomotion !== 'swim' &&
+    locomotion !== 'vault' &&
+    locomotion !== 'knockdown'
+  ) {
+    if (input.twoHandedWeapon) {
+      spineYaw = 0.34;
+      headYaw = -0.3 + lookYaw * 0.2;
+      headPitch = 0.08 + lookPitch * 0.45;
+      rightShoulderX = -1.36 + lookPitch * 0.5 - recoil * 0.28;
+      rightShoulderZ = -0.14;
+      rightElbowX = -0.36 - recoil * 0.18;
+      leftShoulderX = -1.32 + lookPitch * 0.5 - recoil * 0.24;
+      leftShoulderZ = 0.48;
+      leftElbowX = -0.52;
+    } else {
+      spineYaw = 0.22;
+      headYaw = -0.18 + lookYaw * 0.2;
+      headPitch = lookPitch * 0.45;
+      rightShoulderX = -1.48 + lookPitch * 0.5 - recoil * 0.38;
+      rightShoulderZ = -0.05;
+      rightElbowX = -0.12 - recoil * 0.24;
+      leftShoulderX = -1.24 + lookPitch * 0.5 - recoil * 0.18;
+      leftShoulderZ = 0.34;
+      leftElbowX = -0.66;
+    }
   }
 
   return {
+    pelvisX,
     pelvisY,
     pelvisPitch,
     pelvisRoll,
     pelvisYaw,
     spinePitch,
+    spineRoll,
     spineYaw,
     headYaw,
     headPitch,
@@ -944,8 +1279,10 @@ export interface ShotHitboxInput {
   rayDirZ: number;
   playerX: number;
   playerZ: number;
-  dragUpVelocity: number; // Smoothed upward mouse drag (>= 0)
+  dragUpVelocity: number;
   maxRange?: number;
+  baseBodyDamage?: number;
+  headDamage?: number;
 }
 
 export interface ShotHitboxResult {
@@ -959,15 +1296,13 @@ export interface ShotHitboxResult {
   distance: number;
 }
 
-/**
- * Resolves a 3D weapon shot against humanoid characters with Free Fire / GTA-style
- * close-range torso ("flkerch") aim-lock (20 DMG) and upward mouse-drag headshot (100 DMG).
- */
 export function resolveShotHitbox(
   input: ShotHitboxInput,
   targets: ShotTarget[]
 ): ShotHitboxResult {
   const maxRange = input.maxRange ?? 72;
+  const bodyDamage = input.baseBodyDamage ?? 20;
+  const headDamage = input.headDamage ?? 100;
   const dirLen = Math.hypot(input.rayDirX, input.rayDirY, input.rayDirZ) || 1;
   const dx = input.rayDirX / dirLen;
   const dy = input.rayDirY / dirLen;
@@ -984,7 +1319,6 @@ export function resolveShotHitbox(
     const t = targets[i];
     if (t.ko) continue;
 
-    // Vector from ray origin to character center torso
     const toX = t.x - input.rayOriginX;
     const toY = t.y + 1.15 - input.rayOriginY;
     const toZ = t.z - input.rayOriginZ;
@@ -999,7 +1333,6 @@ export function resolveShotHitbox(
     const horizErr = Math.hypot(t.x - rayX, t.z - rayZ);
     const distToPlayer = Math.hypot(t.x - input.playerX, t.z - input.playerZ);
 
-    // Close/mid-range soft aim-lock snaps cleanly to torso; long-range requires tighter aim
     const lockRadius = distToPlayer <= 28 ? 1.38 : 0.82;
     const minY = t.y - (distToPlayer <= 28 ? 0.55 : 0.05);
     const maxY = t.y + (distToPlayer <= 28 ? 2.45 : 2.05);
@@ -1040,7 +1373,7 @@ export function resolveShotHitbox(
       hit: true,
       targetId: bestTarget.id,
       hitZone: 'head',
-      damage: 100,
+      damage: headDamage,
       hitX: bestTarget.x,
       hitY: bestTarget.y + 1.66,
       hitZ: bestTarget.z,
@@ -1048,12 +1381,11 @@ export function resolveShotHitbox(
     };
   }
 
-  // Default close/mid-range torso/belly lock ("flkerch") -> 20 DMG
   return {
     hit: true,
     targetId: bestTarget.id,
     hitZone: 'body',
-    damage: 20,
+    damage: bodyDamage,
     hitX: bestTarget.x,
     hitY: bestTarget.y + 1.08,
     hitZ: bestTarget.z,
@@ -1072,16 +1404,11 @@ export interface PoliceDisembarkInput {
   cruiserStunTimer: number;
 }
 
-/**
- * Pure tactical rule determining when SC-PD officers step out of their patrol cruiser to pursue on foot.
- */
 export function shouldPoliceExitVehicle(input: PoliceDisembarkInput): boolean {
   if (input.wantedStars <= 0 || input.occupantsInCar <= 0) return false;
-  // Player on foot: officers pull up within 24m and step out once cruiser slows below 9.5 m/s!
   if (!input.targetInVehicle && input.distToTarget <= 24 && Math.abs(input.cruiserSpeed) <= 9.5) {
     return true;
   }
-  // Player stopped/pinned in vehicle: officers box in and exit on foot to arrest/engage
   if (
     input.targetInVehicle &&
     input.targetSpeed < 4.5 &&
@@ -1090,7 +1417,6 @@ export function shouldPoliceExitVehicle(input: PoliceDisembarkInput): boolean {
   ) {
     return true;
   }
-  // Disabled or heavily crashed patrol car within combat radius: officers bail out!
   if ((input.cruiserHealth < 38 || input.cruiserStunTimer > 0.35) && input.distToTarget <= 36) {
     return true;
   }
@@ -1114,11 +1440,7 @@ export interface CarjackOutcome {
   wantedHeatDelta: number;
 }
 
-/**
- * Computes driver-side ejection position & wanted heat when the player carjacks an occupied vehicle.
- */
 export function computeCarjackOutcome(input: CarjackInput): CarjackOutcome {
-  // Left (driver) side vector in Three.js (+Z forward, +Y up => left is +X rotated by heading)
   const leftX = Math.cos(input.vehicleHeading);
   const leftZ = -Math.sin(input.vehicleHeading);
   const ejectDist = 2.35;
@@ -1132,5 +1454,3 @@ export function computeCarjackOutcome(input: CarjackInput): CarjackOutcome {
     wantedHeatDelta: input.isPolice ? 95 : input.hasDriver ? 40 : 0,
   };
 }
-
-
